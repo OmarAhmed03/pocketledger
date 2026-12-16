@@ -1,0 +1,15 @@
+{
+    "_comment": "Copy to ai-config.json (never share/commit it) OR use env vars GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY. Providers are tried in order; if one is rate-limited, down, or returns garbage, the next one is tried automatically. Remove any provider you don't have a key for.",
+    "providers": [
+        {
+            "apiKey": "paste-your-google-ai-studio-key-here",
+            "model": "gemini-3.5-flash-lite",
+            "provider": "gemini"
+        },
+        {
+            "apiKey": "paste-your-groq-key-here",
+            "model": "qwen/qwen3.8-27b",
+            "provider": "groq"
+        }
+    ]
+}

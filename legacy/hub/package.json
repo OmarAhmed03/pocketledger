@@ -1,0 +1,1 @@
+{"description":"Local-only sync hub for PocketLedger (Android + Chrome/Firefox extension). No cloud, no dependencies.","engines":{"node":">=18"},"name":"pocketledger-hub","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}

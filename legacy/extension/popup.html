@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"></head><body>
+<header><b>💰 PocketLedger</b><span id="status" class="mut">…</span></header>
+<section class="card"><div class="mut">Balance</div><div id="balance" class="balance">—</div>
+<div class="row"><div><div class="mut">Month in</div><b id="mi" class="in">—</b></div>
+<div><div class="mut">Month out</div><b id="me" class="out">—</b></div>
+<div><div class="mut">Today</div><b id="td">—</b></div></div></section>
+<section class="card"><b>✍️ Just type it</b>
+<input id="nl" placeholder="coffee 85 and taxi 120 · دفعت ٣٠٠ مواصلات امبارح">
+<button id="nlParse" class="primary">Understand</button><button id="nlCloud" class="primary" style="background:#374151">☁️ Free cloud AI (via hub)</button>
+<div id="nlPreview"></div>
+<button id="nlConfirm" class="primary" style="display:none">Confirm &amp; add</button></section>
+<section class="card">
+<div class="seg"><button id="bExp" class="on">Expense</button><button id="bInc">Income</button></div>
+<input id="amount" inputmode="decimal" placeholder="Amount">
+<div class="row"><select id="cat"></select><input id="note" placeholder="Note (optional)"></div>
+<button id="add" class="primary">Add</button>
+<div id="recent"></div></section>
+<details class="card"><summary>⚙️ Local hub connection</summary>
+<label>Hub URL (from the hub startup message)</label>
+<input id="hubUrl" placeholder="http://192.168.1.10:8787">
+<label>Pairing token</label><input id="token" placeholder="Token printed by the hub">
+<label>Currency</label><input id="currency" placeholder="EGP" maxlength="3">
+<label>Monthly budget (0 = off)</label><input id="budget" inputmode="decimal" placeholder="0">
+<button id="save" class="primary">Save &amp; sync now</button>
+<p class="mut">Works offline too — entries queue on this device and merge when the hub is reachable. Nothing goes to any cloud.</p>
+</details>
+<script src="nl-parser.js"></script><script src="popup.js"></script></body></html>

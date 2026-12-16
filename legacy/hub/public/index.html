@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f766e"><title>PocketLedger</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#111827;--mut:#6b7280;--teal:#0f766e;--red:#dc2626;--line:#e5e7eb}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#111827;--ink:#f9fafb;--mut:#9ca3af;--line:#1f2937}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:640px;margin:auto;padding:20px 16px 96px}h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);font-size:13px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px}
+.balance{font-size:38px;font-weight:800;letter-spacing:-.02em}.row{display:flex;gap:12px}.row>*{flex:1}
+label{font-size:12px;color:var(--mut);display:block;margin:10px 0 4px}input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font-size:16px}
+button{border:0;border-radius:12px;padding:13px 16px;font-weight:700;cursor:pointer;background:var(--teal);color:#fff;width:100%;margin-top:14px}
+.seg{display:flex;background:var(--bg);border-radius:12px;padding:4px}.seg button{margin:0;background:transparent;color:var(--mut)}.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px #0002}
+.tx{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--line)}.tx:last-child{border:0}
+.amt{font-weight:700}.in{color:var(--teal)}.out{color:var(--red)}.mut{color:var(--mut);font-size:13px}
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--teal)}
+</style></head><body><div class="wrap">
+<h1>💰 PocketLedger</h1><div class="sub" id="status">Local hub · your data stays on your network</div>
+<div class="card"><div class="mut">Balance</div><div class="balance" id="balance">—</div>
+<div class="row" style="margin-top:10px"><div><div class="mut">Income this month</div><b class="in" id="mi">—</b></div>
+<div><div class="mut">Spent this month</div><b class="out" id="me">—</b></div><div><div class="mut">Today</div><b id="td">—</b></div></div>
+<div id="budgetBox" style="margin-top:14px;display:none"><div class="mut" id="budgetTxt"></div><div class="bar"><i id="budgetBar"></i></div></div></div>
+
+<div class="card"><b>✍️ Just type it</b>
+<label>English or Arabic</label><input id="nl" placeholder="spent 250 on groceries yesterday · دفعت ٣٠٠ مواصلات امبارح">
+<button id="nlParse">Understand</button><button id="nlCloud" style="background:#374151">☁️ Free cloud AI (via hub)</button><div id="nlPreview" style="margin-top:8px"></div>
+<button id="nlConfirm" style="display:none">Confirm &amp; add</button></div>
+
+<div class="card"><div class="seg"><button id="bExp" class="on">Expense</button><button id="bInc">Income</button></div>
+<label>Amount</label><input id="amount" inputmode="decimal" placeholder="0.00">
+<div class="row"><div><label>Category</label><select id="cat"></select></div>
+<div><label>Date</label><input id="date" type="date"></div></div>
+<label>Note</label><input id="note" placeholder="Groceries, salary, coffee…">
+<button id="add">Add transaction</button></div>
+
+<div class="card"><b>Recent</b><div id="list" style="margin-top:6px"></div></div>
+<div class="card"><b>Pairing</b><div class="mut">Token is printed when the hub starts. It is saved only in this browser.</div>
+<label>Token</label><input id="token" placeholder="Paste pairing token"><button id="saveToken">Save &amp; sync</button></div>
+</div><script src="/nl-parser.js"></script><script>
+const $=id=>document.getElementById(id);let type='expense',cur='EGP';
+const CATS={expense:['Food','Transport','Rent','Bills','Shopping','Health','Fun','Other'],income:['Salary','Freelance','Gift','Other']};
+const fmt=c=>(c/100).toLocaleString(undefined,{style:'currency',currency:cur});
+function cats(){$('cat').innerHTML=CATS[type].map(c=>`<option>${c}</option>`).join('')}
+$('bExp').onclick=()=>{type='expense';$('bExp').className='on';$('bInc').className='';cats()};
+$('bInc').onclick=()=>{type='income';$('bInc').className='on';$('bExp').className='';cats()};
+$('date').value=new Date().toISOString().slice(0,10);$('token').value=localStorage.token||'';cats();
+const H=()=>({'Content-Type':'application/json','X-Token':localStorage.token||''});
+async function load(){try{const r=await fetch('/api/sync',{method:'POST',headers:H(),body:'{}'});
+ if(r.status===401){$('status').textContent='⚠️ Paste the pairing token below to connect.';return}
+ const d=await r.json();cur=d.settings.currency||'EGP';const s=d.summary;
+ $('balance').textContent=fmt(s.balanceCents);$('mi').textContent=fmt(s.monthIncomeCents);
+ $('me').textContent=fmt(s.monthExpenseCents);$('td').textContent=fmt(s.todayExpenseCents);
+ const b=d.settings.monthlyBudgetCents;if(b>0){$('budgetBox').style.display='block';
+  $('budgetTxt').textContent=`Budget: ${fmt(s.monthExpenseCents)} of ${fmt(b)}`;
+  $('budgetBar').style.width=Math.min(100,s.monthExpenseCents/b*100)+'%';}
+ $('list').innerHTML=d.transactions.filter(t=>!t.deleted).slice(0,30).map(t=>
+  `<div class="tx"><div><b>${t.category}</b> <span class="mut">${t.note||''}</span><div class="mut">${t.date} · ${t.account}</div></div>
+   <div class="amt ${t.type==='income'?'in':'out'}">${t.type==='income'?'+':'−'}${fmt(t.amountCents)}</div></div>`).join('')||'<div class="mut">No transactions yet.</div>';
+ $('status').textContent='● Connected to local hub · '+new Date().toLocaleTimeString();
+}catch(e){$('status').textContent='⚠️ Hub unreachable.'}}
+$('add').onclick=async()=>{const a=parseFloat($('amount').value);if(!a||a<=0)return alert('Enter an amount');
+ await fetch('/api/transactions',{method:'POST',headers:H(),body:JSON.stringify({type,amountCents:Math.round(a*100),
+ category:$('cat').value,note:$('note').value,date:$('date').value})});
+ $('amount').value='';$('note').value='';load()};
+$('saveToken').onclick=()=>{localStorage.token=$('token').value.trim();load()};load();setInterval(load,15000);
+let nlPreview=[];
+$('nlParse').onclick=()=>{nlPreview=PocketNL.parseNaturalLanguage($('nl').value);
+ $('nlPreview').innerHTML=nlPreview.length?nlPreview.map(t=>`<div class="tx"><div><b>${t.category}</b> <span class="mut">${t.note} · ${t.date}</span></div><div class="amt ${t.type==='income'?'in':'out'}">${t.type==='income'?'+':'−'}${fmt(t.amountCents)}</div></div>`).join(''):'<div class="mut">No amount found.</div>';
+ $('nlConfirm').style.display=nlPreview.length?'block':'none'};
+$('nlCloud').onclick=async()=>{$('nlPreview').innerHTML='<div class="mut">Asking free cloud AI…</div>';
+ try{const r=await fetch('/api/parse-cloud',{method:'POST',headers:H(),body:JSON.stringify({text:$('nl').value})});
+ const d=await r.json();if(d.error){$('nlPreview').innerHTML='<div class="mut">⚠️ '+d.error+'</div>';return}
+ nlPreview=d.transactions||[];$('nlParse').click();nlPreview=d.transactions||[];
+ $('nlPreview').innerHTML=nlPreview.map(t=>`<div class="tx"><div><b>${t.category}</b> <span class="mut">${t.note} · ${t.date} · cloud AI (${d.provider||''}${d.fallbackUsed?', fallback':''})</span></div><div class="amt ${t.type==='income'?'in':'out'}">${t.type==='income'?'+':'−'}${fmt(t.amountCents)}</div></div>`).join('')+(nlPreview.length?'':'<div class="mut">Nothing understood.</div>');
+ $('nlConfirm').style.display=nlPreview.length?'block':'none'}catch(e){$('nlPreview').innerHTML='<div class="mut">⚠️ Hub unreachable.</div>'}};
+$('nlConfirm').onclick=async()=>{for(const t of nlPreview)await fetch('/api/transactions',{method:'POST',headers:H(),body:JSON.stringify(t)});
+ nlPreview=[];$('nl').value='';$('nlPreview').innerHTML='';$('nlConfirm').style.display='none';load()};
+</script></body></html>

@@ -1,0 +1,71 @@
+# PocketLedger
+
+A standalone, fully on-device Android money tracker. No account, no cloud, no
+tracking — your financial data never leaves your phone.
+
+Built for everyday use in Egypt: EGP by default, English and Arabic (full RTL),
+dark/light/system themes, and a smart categorizer that understands Egyptian
+merchants and dialect and learns from your corrections.
+
+## Features
+
+- **Multiple accounts** — Cash, Bank, Card, Wallet, plus your own; transfers
+  between accounts and per-account balances.
+- **Smart categories** — ~28 presets with icons, custom categories, and a
+  categorizer (English + Egyptian Arabic) that suggests as you type and learns
+  from corrections.
+- **Every input method, all on-device**
+  - Fast manual entry
+  - Natural-language text: `coffee 85 and taxi 120`, `دفعت ٣٠٠ جنيه مواصلات امبارح`
+  - Voice input (system speech recognizer → natural-language parser)
+  - Receipt photo OCR (bundled ML Kit, works offline)
+  - Optional SMS import with preview and duplicate detection
+- **Reports & analysis** — monthly summary and savings rate, category donut,
+  income-vs-expense bars (6/12 months), cumulative spending trend,
+  month-over-month comparison, top expenses/merchants, spending heatmap
+  calendar, budget vs actual, month-end forecast, and insights.
+- **Budgets** (overall + per-category), **recurring** transactions,
+  **savings goals**, and **debts**.
+- **Widgets** — Balance, Quick Add, Budget.
+- **Export/backup** — CSV and PDF reports, JSON backup export/import via the
+  share sheet.
+- **In-app updates** — optional update check against GitHub Releases
+  (Settings → Check for updates). This is the only feature that uses the
+  network, and only when you ask it to.
+
+## Privacy
+
+All data is stored locally on the device. There is no analytics, no ads, and
+no server. The internet permission exists solely for the optional update
+check/download. SMS access is requested only if you open the SMS import
+screen, and messages are parsed on-device.
+
+## Building
+
+Requirements: JDK 17, Android SDK 34, Gradle 8.14+.
+
+```bash
+cd android
+gradle :app:assembleDebug        # debug APK
+gradle :app:testDebugUnitTest    # unit tests
+gradle :app:assembleRelease      # release APK (R8-minified)
+```
+
+Release signing reads credentials from environment variables
+(`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) or an
+untracked `android/signing.properties`. Without them, the release build is
+signed with the debug key for local testing. Never commit a keystore.
+
+## Releases
+
+Releases are published on the
+[Releases page](https://github.com/OmarAhmed03/pocketledger/releases) with a
+signed APK attached. The app can check for and install updates itself
+(Settings → Check for updates), or you can download the APK manually.
+
+## Repository layout
+
+- `android/` — the app (Kotlin + Jetpack Compose, Material 3)
+- `legacy/` — the retired v1 experiment (Node hub + browser extensions),
+  kept for reference; the app no longer uses it
+- `.github/workflows/` — CI (build + tests) and the release pipeline

@@ -1,0 +1,50 @@
+package com.pocketledger
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.pocketledger.data.Repository
+import com.pocketledger.data.WidgetBridge
+import com.pocketledger.ui.PocketApp
+import com.pocketledger.widget.updateAllWidgets
+
+class MainActivity : ComponentActivity() {
+
+    // Widget quick-add deep link ("quick" extra: "expense" / "income").
+    private var quickAddType by mutableStateOf<String?>(null)
+    private var quickAddNonce by mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        WidgetBridge.refresher = { ctx -> updateAllWidgets(ctx) }
+        readQuickAdd(intent)
+        setContent {
+            PocketApp(
+                repo = Repository.get(this),
+                initialAddType = quickAddType,
+                initialAddNonce = quickAddNonce,
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readQuickAdd(intent)
+    }
+
+    private fun readQuickAdd(intent: Intent?) {
+        val quick = intent?.getStringExtra("quick") ?: return
+        if (quick == "expense" || quick == "income" || quick == "transfer") {
+            quickAddType = quick
+            quickAddNonce++
+        }
+    }
+}

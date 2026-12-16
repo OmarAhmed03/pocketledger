@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.PocketLedger" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101311</item>
+        <item name="android:statusBarColor">#101311</item>
+        <item name="android:navigationBarColor">#171B18</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
