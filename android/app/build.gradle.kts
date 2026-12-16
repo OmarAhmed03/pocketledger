@@ -55,6 +55,9 @@ android {
     }
     testOptions { unitTests.all {
         it.maxHeapSize = "512m"
+        // Paparazzi screenshot tests run via recordPaparazziDebug/verifyPaparazziDebug,
+        // not the unit-test task (no recorded snapshots are committed).
+        it.exclude("**/ScreenshotTest*")
     } }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
