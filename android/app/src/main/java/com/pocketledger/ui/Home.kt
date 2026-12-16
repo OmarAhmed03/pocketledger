@@ -40,7 +40,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketledger.data.InstallmentMath
+import com.pocketledger.data.LoanMath
 import com.pocketledger.data.Period
+import com.pocketledger.data.Reminders
 import com.pocketledger.data.Reports
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
@@ -191,6 +194,52 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+
+        if (data.loans.isNotEmpty() || data.installmentPlans.isNotEmpty()) {
+            item(key = "commitments") {
+                val owedToMe = LoanMath.owedToMeCents(data.loans, data.repayments)
+                val iOwe = LoanMath.iOweCents(data.loans, data.repayments)
+                val monthStart = LocalDate.now().withDayOfMonth(1)
+                val dueMonth = InstallmentMath.dueBetweenCents(
+                    data.installmentPlans, monthStart, monthStart.plusMonths(1).minusDays(1))
+                val due = Reminders.summarize(data)
+                SectionHeader(if (lang == "ar") "سلف وأقساط" else "Loans & installments")
+                AppCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf(
+                            S.t("owed_to_me", lang) to owedToMe,
+                            S.t("i_owe", lang) to iOwe,
+                            (if (lang == "ar") "أقساط الشهر" else "Installments due") to dueMonth,
+                        ).forEach { (label, cents) ->
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                MoneyText(cents, currency, lang,
+                                    style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    }
+                    if (due.overdueCount > 0) {
+                        Spacer(Modifier.height(Tokens.spaceS))
+                        Text(
+                            if (lang == "ar") "⚠ ${due.overdueCount} سداد متأخر"
+                            else "⚠ ${due.overdueCount} overdue payment(s)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error)
+                    } else if (due.dueSoonCount > 0) {
+                        Spacer(Modifier.height(Tokens.spaceS))
+                        Text(
+                            if (lang == "ar") "${due.dueSoonCount} سداد قرب معاده الأسبوع ده"
+                            else "${due.dueSoonCount} payment(s) due within a week",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

@@ -650,6 +650,18 @@ fun ReportsScreen(repo: Repository, lang: String) {
                         modifier = Modifier.weight(1f),
                     )
                 }
+                val commitments = Reports.commitmentsCents(
+                    data, today, currentMonth.atEndOfMonth())
+                if (commitments > 0) {
+                    Spacer(Modifier.height(Tokens.spaceM))
+                    Text(
+                        (if (lang == "ar") "التزامات باقية الشهر ده (أقساط وسداد): "
+                         else "Commitments left this month (installments & repayments): ") +
+                            fmtMoney(commitments, currency, lang),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val overallBudget = data.budgets.firstOrNull { it.categoryId == null }
                 if (overallBudget != null && overallBudget.amountCents > 0) {
                     Spacer(Modifier.height(Tokens.spaceL))

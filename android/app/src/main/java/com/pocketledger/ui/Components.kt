@@ -56,6 +56,7 @@ fun iconFor(key: String): ImageVector = when (key) {
     "attach_money" -> Icons.Filled.AttachMoney
     "savings" -> Icons.Filled.Savings
     "swap_horiz" -> Icons.Filled.SwapHoriz
+    "handshake" -> Icons.Filled.Handshake
     else -> Icons.Filled.Label
 }
 
@@ -161,10 +162,11 @@ fun TxRow(tx: Transaction, data: AppData, lang: String, onClick: () -> Unit, mod
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(Tokens.spaceS))
-        val signed = when (tx.type) { TxType.INCOME -> tx.amountCents; else -> -tx.amountCents }
+        val moneyIn = tx.type == TxType.INCOME || tx.type == TxType.LOAN_IN || tx.type == TxType.REPAY_IN
+        val signed = if (moneyIn) tx.amountCents else -tx.amountCents
         MoneyText(if (isTransfer) tx.amountCents else signed, data.settings.currency, lang,
-            color = if (tx.type == TxType.INCOME) incomeColor() else MaterialTheme.colorScheme.onSurface,
-            showSign = tx.type == TxType.INCOME)
+            color = if (moneyIn) incomeColor() else MaterialTheme.colorScheme.onSurface,
+            showSign = moneyIn)
     }
 }
 

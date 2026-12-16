@@ -515,7 +515,7 @@ private fun DeleteRow(label: String, onClick: () -> Unit) {
 // More hub + internal navigation
 // ---------------------------------------------------------------------------
 
-private enum class MoreDest { HUB, ACCOUNTS, CATEGORIES, BUDGETS, RECURRING, GOALS, DEBTS, SMS, SETTINGS }
+private enum class MoreDest { HUB, ACCOUNTS, CATEGORIES, BUDGETS, RECURRING, GOALS, LOANS, INSTALLMENTS, SMS, SETTINGS }
 
 @Composable
 fun MoreScreen(repo: Repository, lang: String) {
@@ -531,7 +531,8 @@ fun MoreScreen(repo: Repository, lang: String) {
         MoreDest.BUDGETS -> BudgetsScreen(repo, lang) { go(MoreDest.HUB) }
         MoreDest.RECURRING -> RecurringScreen(repo, lang) { go(MoreDest.HUB) }
         MoreDest.GOALS -> GoalsScreen(repo, lang) { go(MoreDest.HUB) }
-        MoreDest.DEBTS -> DebtsScreen(repo, lang) { go(MoreDest.HUB) }
+        MoreDest.LOANS -> LoansScreen(repo, lang) { go(MoreDest.HUB) }
+        MoreDest.INSTALLMENTS -> InstallmentsScreen(repo, lang) { go(MoreDest.HUB) }
         MoreDest.SMS -> SmsImportScreen(repo, lang) { go(MoreDest.HUB) }
         MoreDest.SETTINGS -> SettingsScreen(repo, lang) { go(MoreDest.HUB) }
     }
@@ -543,9 +544,12 @@ private fun MoreHub(repo: Repository, lang: String, go: (MoreDest) -> Unit) {
     val currency = data.settings.currency
     val activeAccounts = data.accounts.count { !it.archived }
     val activeRecurring = data.recurring.count { it.active }
-    val unsettledDebts = data.debts.filter { !it.settled }
-    val iOwe = unsettledDebts.filter { it.direction == "i_owe" }.sumOf { it.amountCents }
-    val owedToMe = unsettledDebts.filter { it.direction == "owed_to_me" }.sumOf { it.amountCents }
+    val iOwe = com.pocketledger.data.LoanMath.iOweCents(data.loans, data.repayments)
+    val owedToMe = com.pocketledger.data.LoanMath.owedToMeCents(data.loans, data.repayments)
+    val dueSummary = com.pocketledger.data.Reminders.summarize(data)
+    val monthStart = java.time.LocalDate.now().withDayOfMonth(1)
+    val installmentsDueMonth = com.pocketledger.data.InstallmentMath.dueBetweenCents(
+        data.installmentPlans, monthStart, monthStart.plusMonths(1).minusDays(1))
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -629,11 +633,27 @@ private fun MoreHub(repo: Repository, lang: String, go: (MoreDest) -> Unit) {
                 ) { go(MoreDest.GOALS) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 NavRow(
-                    Icons.Filled.Handshake, "#C05621", S.t("debts", lang),
-                    if (unsettledDebts.isEmpty()) S.t("debts_empty", lang)
-                    else "${S.t("i_owe", lang)} ${fmtMoney(iOwe, currency, lang)} · " +
-                        "${S.t("owed_to_me", lang)} ${fmtMoney(owedToMe, currency, lang)}",
-                ) { go(MoreDest.DEBTS) }
+                    Icons.Filled.Handshake, "#C05621",
+                    tr(lang, "Lending & borrowing", "سلف وديون"),
+                    if (data.loans.isEmpty())
+                        tr(lang, "Money you lend or borrow, with repayments",
+                            "فلوس بتسلفها أو تستلفها، مع السداد")
+                    else "${S.t("owed_to_me", lang)} ${fmtMoney(owedToMe, currency, lang)} · " +
+                        "${S.t("i_owe", lang)} ${fmtMoney(iOwe, currency, lang)}" +
+                        if (dueSummary.overdueCount > 0)
+                            tr(lang, " · ${dueSummary.overdueCount} overdue",
+                                " · ${dueSummary.overdueCount} متأخر") else "",
+                ) { go(MoreDest.LOANS) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NavRow(
+                    Icons.Filled.CalendarMonth, "#553C9A",
+                    tr(lang, "Installments", "أقساط"),
+                    if (data.installmentPlans.isEmpty())
+                        tr(lang, "Plans, schedules and what's due",
+                            "خطط وجداول واللي عليك كل شهر")
+                    else tr(lang, "Due this month ", "المستحق الشهر ده ") +
+                        fmtMoney(installmentsDueMonth, currency, lang),
+                ) { go(MoreDest.INSTALLMENTS) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 NavRow(
                     Icons.Filled.Sms, "#3C4A8A", S.t("sms_import", lang),
@@ -1612,226 +1632,6 @@ private fun AddMoneyDialog(
 }
 
 // ---------------------------------------------------------------------------
-// Debts
-// ---------------------------------------------------------------------------
-
-@Composable
-private fun DebtsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
-    val data by repo.data.collectAsState()
-    val currency = data.settings.currency
-    var showDialog by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Debt?>(null) }
-    var confirmDelete by remember { mutableStateOf<Debt?>(null) }
-    val iOwe = data.debts.filter { it.direction == "i_owe" && !it.settled }
-        .sortedBy { it.dueEpochDay ?: Long.MAX_VALUE }
-    val owedToMe = data.debts.filter { it.direction == "owed_to_me" && !it.settled }
-        .sortedBy { it.dueEpochDay ?: Long.MAX_VALUE }
-    val settled = data.debts.filter { it.settled }
-
-    Column(Modifier.fillMaxSize()) {
-        SubHeader(S.t("debts", lang), lang, onBack, Icons.Filled.Add, S.t("new_debt", lang)) {
-            editing = null; showDialog = true
-        }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Tokens.spaceL, end = Tokens.spaceL, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(Tokens.spaceM),
-        ) {
-            item {
-                AppCard(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text(S.t("i_owe", lang), style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            MoneyText(iOwe.sumOf { it.amountCents }, currency, lang,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = if (iOwe.isEmpty()) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.error)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(S.t("owed_to_me", lang), style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            MoneyText(owedToMe.sumOf { it.amountCents }, currency, lang,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = if (owedToMe.isEmpty()) MaterialTheme.colorScheme.onSurface
-                                else incomeColor())
-                        }
-                    }
-                }
-            }
-            if (data.debts.isEmpty()) item {
-                EmptyState(Icons.Filled.Handshake, S.t("debts", lang),
-                    S.t("debts_empty", lang), S.t("new_debt", lang)) {
-                    editing = null; showDialog = true
-                }
-            }
-            if (iOwe.isNotEmpty()) {
-                item { SectionHeader(S.t("i_owe", lang)) }
-                item {
-                    AppCard(Modifier.fillMaxWidth()) {
-                        iOwe.forEachIndexed { i, debt ->
-                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            DebtRow(debt, data, lang,
-                                onClick = { editing = debt; showDialog = true },
-                                onToggleSettled = { repo.upsertDebt(debt.copy(settled = true)) })
-                        }
-                    }
-                }
-            }
-            if (owedToMe.isNotEmpty()) {
-                item { SectionHeader(S.t("owed_to_me", lang)) }
-                item {
-                    AppCard(Modifier.fillMaxWidth()) {
-                        owedToMe.forEachIndexed { i, debt ->
-                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            DebtRow(debt, data, lang,
-                                onClick = { editing = debt; showDialog = true },
-                                onToggleSettled = { repo.upsertDebt(debt.copy(settled = true)) })
-                        }
-                    }
-                }
-            }
-            if (settled.isNotEmpty()) {
-                item { SectionHeader(S.t("settled", lang)) }
-                item {
-                    AppCard(Modifier.fillMaxWidth()) {
-                        settled.forEachIndexed { i, debt ->
-                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Box(Modifier.alpha(0.65f)) {
-                                DebtRow(debt, data, lang,
-                                    onClick = { editing = debt; showDialog = true },
-                                    onToggleSettled = { repo.upsertDebt(debt.copy(settled = false)) })
-                            }
-                        }
-                    }
-                }
-            }
-            item {
-                OutlinedButton(
-                    onClick = { editing = null; showDialog = true },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(Tokens.spaceS))
-                    Text(S.t("new_debt", lang))
-                }
-            }
-        }
-    }
-    if (showDialog) key(editing?.id ?: "new-debt") {
-        DebtDialog(
-            existing = editing, lang = lang, currency = currency,
-            onDismiss = { showDialog = false },
-            onSave = { repo.upsertDebt(it); showDialog = false },
-            onDelete = editing?.let { e -> { showDialog = false; confirmDelete = e } },
-        )
-    }
-    confirmDelete?.let { debt ->
-        ConfirmDialog(
-            title = S.t("delete", lang),
-            body = tr(lang, "Delete the debt with ${debt.person}?",
-                "تحذف الدين اللي مع ${debt.person}؟"),
-            lang = lang, confirmLabel = S.t("delete", lang),
-            onDismiss = { confirmDelete = null },
-            onConfirm = { repo.deleteDebt(debt.id); confirmDelete = null },
-        )
-    }
-}
-
-@Composable
-private fun DebtRow(debt: Debt, data: AppData, lang: String, onClick: () -> Unit, onToggleSettled: () -> Unit) {
-    val iOwe = debt.direction == "i_owe"
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick)
-            .padding(vertical = Tokens.spaceS)
-            .semantics { contentDescription = debt.person },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(44.dp).clip(CircleShape)
-                .background(
-                    (if (iOwe) MaterialTheme.colorScheme.error else incomeColor())
-                        .copy(alpha = 0.12f)
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.Person, contentDescription = null,
-                tint = if (iOwe) MaterialTheme.colorScheme.error else incomeColor(),
-                modifier = Modifier.size(22.dp))
-        }
-        Spacer(Modifier.width(Tokens.spaceM))
-        Column(Modifier.weight(1f)) {
-            Text(debt.person, style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sub = listOfNotNull(
-                debt.note.ifBlank { null },
-                debt.dueEpochDay?.let {
-                    "${S.t("due_date", lang)} ${dateLabel(LocalDate.ofEpochDay(it), lang)}"
-                },
-                if (debt.settled) S.t("settled", lang) else null,
-            ).joinToString(" · ")
-            if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        MoneyText(debt.amountCents, data.settings.currency, lang,
-            style = MaterialTheme.typography.titleSmall)
-        IconButton(onClick = onToggleSettled, modifier = Modifier.size(48.dp)) {
-            Icon(
-                Icons.Filled.CheckCircle,
-                contentDescription = if (debt.settled)
-                    tr(lang, "Mark not settled", "علّمه مش متسدد")
-                else S.t("mark_settled", lang),
-                tint = if (debt.settled) MaterialTheme.colorScheme.onSurfaceVariant else incomeColor(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DebtDialog(
-    existing: Debt?, lang: String, currency: String,
-    onDismiss: () -> Unit, onSave: (Debt) -> Unit, onDelete: (() -> Unit)?,
-) {
-    var person by remember { mutableStateOf(existing?.person ?: "") }
-    var amount by remember { mutableStateOf(centsToInput(existing?.amountCents ?: 0)) }
-    var direction by remember { mutableStateOf(existing?.direction ?: "i_owe") }
-    var note by remember { mutableStateOf(existing?.note ?: "") }
-    var due by remember { mutableStateOf(existing?.dueEpochDay) }
-    var settled by remember { mutableStateOf(existing?.settled ?: false) }
-    val cents = parseAmountCents(amount)
-    val valid = person.isNotBlank() && cents != null && cents > 0
-
-    FormDialog(
-        title = if (existing == null) S.t("new_debt", lang) else S.t("edit", lang),
-        lang = lang, confirmLabel = S.t("save", lang), confirmEnabled = valid,
-        onDismiss = onDismiss,
-        onConfirm = {
-            onSave(
-                (existing ?: Debt(person = person.trim(), amountCents = cents ?: 0)).copy(
-                    person = person.trim(), amountCents = cents ?: 0, direction = direction,
-                    dueEpochDay = due, settled = settled, note = note.trim(),
-                )
-            )
-        },
-    ) {
-        SegmentedChoice(
-            listOf("i_owe" to S.t("i_owe", lang), "owed_to_me" to S.t("owed_to_me", lang)),
-            direction, { direction = it }, Modifier.fillMaxWidth(),
-        )
-        PlainField(person, { person = it }, S.t("person", lang))
-        AmountField(amount, { amount = it }, S.t("amount", lang), currency)
-        PlainField(note, { note = it }, S.t("note", lang) + " · " + S.t("optional", lang))
-        DateField(S.t("due_date", lang) + " · " + S.t("optional", lang),
-            due, lang, optional = true) { due = it }
-        SwitchRow(S.t("settled", lang), null, settled) { settled = it }
-        if (onDelete != null) DeleteRow(S.t("delete", lang), onDelete)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1872,7 +1672,7 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.2"
+        }.getOrNull() ?: "0.1.3"
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -1973,6 +1773,26 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                     NavRow(Icons.Filled.RestartAlt, "#B7791F", S.t("import_backup", lang),
                         tr(lang, "Replaces the data on this phone", "هيستبدل البيانات على التليفون ده")) {
                         importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
+                }
+            }
+            item { SectionHeader(tr(lang, "Reminders", "تنبيهات")) }
+            item {
+                AppCard(Modifier.fillMaxWidth()) {
+                    SwitchRow(
+                        tr(lang, "Due-date reminders", "تنبيهات مواعيد السداد"),
+                        tr(lang, "One notification a day when a loan or installment is due or overdue",
+                            "تنبيه واحد في اليوم لما سلف أو قسط يقرب معاده أو يتأخر"),
+                        settings.notifyDue,
+                    ) { v ->
+                        update { it.copy(notifyDue = v) }
+                        if (v && android.os.Build.VERSION.SDK_INT >= 33 &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(context,
+                                android.Manifest.permission.POST_NOTIFICATIONS) !=
+                                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            (context as? android.app.Activity)?.requestPermissions(
+                                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4102)
+                        }
                     }
                 }
             }

@@ -3,7 +3,15 @@ package com.pocketledger.data
 import java.time.LocalDate
 import java.util.UUID
 
-object TxType { const val EXPENSE = "expense"; const val INCOME = "income"; const val TRANSFER = "transfer" }
+object TxType {
+    const val EXPENSE = "expense"; const val INCOME = "income"; const val TRANSFER = "transfer"
+    // Loan money movements: affect balances, excluded from income/expense reports.
+    const val LOAN_OUT = "loan_out"   // I lent money (balance down)
+    const val LOAN_IN = "loan_in"     // I borrowed money (balance up)
+    const val REPAY_IN = "repay_in"   // They repaid me (balance up)
+    const val REPAY_OUT = "repay_out" // I repaid them (balance down)
+    val loanTypes = setOf(LOAN_OUT, LOAN_IN, REPAY_IN, REPAY_OUT)
+}
 
 data class Account(
     val id: String = UUID.randomUUID().toString(),
@@ -41,8 +49,9 @@ data class Transaction(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
-    val source: String = "manual", // manual|nl|voice|receipt|sms|recurring|sample|import
+    val source: String = "manual", // manual|nl|voice|receipt|sms|recurring|sample|import|loan|installment|ai
     val recurringId: String? = null,
+    val linkId: String? = null, // loan / repayment / installment-plan / installment-item id
 ) { val date: LocalDate get() = LocalDate.ofEpochDay(dateEpochDay) }
 
 data class Budget(
@@ -93,6 +102,7 @@ data class Settings(
     val language: String = "system", // system|en|ar
     val onboarded: Boolean = false,
     val sampleData: Boolean = false,
+    val notifyDue: Boolean = true,
 )
 
 data class AppData(
@@ -102,13 +112,18 @@ data class AppData(
     val budgets: List<Budget> = emptyList(),
     val recurring: List<Recurring> = emptyList(),
     val goals: List<Goal> = emptyList(),
-    val debts: List<Debt> = emptyList(),
+    val debts: List<Debt> = emptyList(), // legacy, migrated into people/loans on decode
+    val people: List<Person> = emptyList(),
+    val loans: List<Loan> = emptyList(),
+    val repayments: List<Repayment> = emptyList(),
+    val installmentPlans: List<InstallmentPlan> = emptyList(),
     val learned: List<LearnedRule> = emptyList(),
     val settings: Settings = Settings(),
 ) {
     fun account(id: String?) = accounts.firstOrNull { it.id == id }
     fun category(id: String?) = categories.firstOrNull { it.id == id }
     fun liveTx() = transactions.filter { !it.deleted }
+    fun person(id: String?) = people.firstOrNull { it.id == id }
 }
 
 object Presets {
@@ -154,6 +169,7 @@ object Presets {
             inc("cat_refund", "Refund", "استرجاع", "undo", "#2C7A7B"),
             inc("cat_bonus", "Bonus", "مكافأة", "star", "#B7791F"),
             inc("cat_other_income", "Other Income", "دخل آخر", "attach_money", "#5A6C7D"),
+            Category("cat_loan", "Loans", "سلف وديون", "loan", "handshake", "#C05621", false, false, i++),
         )
     }
 }

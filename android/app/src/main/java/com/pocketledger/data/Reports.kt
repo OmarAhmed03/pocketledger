@@ -46,6 +46,9 @@ object Reports {
                 tx.type == TxType.EXPENSE && tx.accountId == accountId -> bal -= tx.amountCents
                 tx.type == TxType.TRANSFER && tx.accountId == accountId -> bal -= tx.amountCents
                 tx.type == TxType.TRANSFER && tx.toAccountId == accountId -> bal += tx.amountCents
+                // Loan movements move real money but are not income/expense.
+                (tx.type == TxType.LOAN_OUT || tx.type == TxType.REPAY_OUT) && tx.accountId == accountId -> bal -= tx.amountCents
+                (tx.type == TxType.LOAN_IN || tx.type == TxType.REPAY_IN) && tx.accountId == accountId -> bal += tx.amountCents
             }
         }
         return bal
@@ -63,7 +66,7 @@ object Reports {
         return Summary(
             incomeCents = income, expenseCents = expense, netCents = income - expense,
             savingsRate = if (income > 0) (income - expense).toDouble() / income else 0.0,
-            txCount = list.count { it.type != TxType.TRANSFER },
+            txCount = list.count { it.type == TxType.INCOME || it.type == TxType.EXPENSE },
             avgDailyExpenseCents = if (elapsedDays > 0) expense / elapsedDays else 0,
             noSpendDays = (elapsedDays - spendDays.count { it in p.start.toEpochDay()..minOf(p.end, LocalDate.now()).toEpochDay() })
                 .toInt().coerceAtLeast(0),
@@ -218,5 +221,17 @@ object Reports {
                 curS.expenseCents - prevS.expenseCents)
         }
         return out
+    }
+
+    /** Upcoming fixed commitments in [from, to]: unpaid installments + loan amounts due. */
+    fun commitmentsCents(data: AppData, from: LocalDate, to: LocalDate): Long {
+        val installments = InstallmentMath.dueBetweenCents(data.installmentPlans, from, to)
+        val loansDue = data.loans.filter { loan ->
+            loan.direction == LoanDirection.BORROWED && loan.dueEpochDay != null &&
+                !LoanMath.isSettled(loan, data.repayments) &&
+                !LocalDate.ofEpochDay(loan.dueEpochDay).isBefore(from) &&
+                !LocalDate.ofEpochDay(loan.dueEpochDay).isAfter(to)
+        }.sumOf { LoanMath.remainingCents(it, data.repayments) }
+        return installments + loansDue
     }
 }

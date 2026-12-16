@@ -155,6 +155,131 @@ class Repository private constructor(private val ctx: Context) {
         d.copy(debts = if (d.debts.any { it.id == debt.id }) d.debts.map { if (it.id == debt.id) debt else it } else d.debts + debt)
     }
     fun deleteDebt(id: String) = update { d -> d.copy(debts = d.debts.filter { it.id != id }) }
+
+    // ---- People / loans / repayments ----
+    fun upsertPerson(person: Person) = update { d ->
+        d.copy(people = if (d.people.any { it.id == person.id })
+            d.people.map { if (it.id == person.id) person else it } else d.people + person)
+    }
+
+    /** Add a loan and its linked money-movement transaction (unless migrated). */
+    fun addLoan(loan: Loan) = update { d ->
+        val tx = if (loan.migrated) null else Transaction(
+            type = if (loan.direction == LoanDirection.LENT) TxType.LOAN_OUT else TxType.LOAN_IN,
+            amountCents = loan.principalCents, categoryId = "cat_loan", accountId = loan.accountId,
+            note = d.person(loan.personId)?.name ?: "", merchant = d.person(loan.personId)?.name ?: "",
+            dateEpochDay = loan.dateEpochDay, source = "loan", linkId = loan.id)
+        d.copy(loans = d.loans + loan,
+            transactions = if (tx == null) d.transactions else (listOf(tx) + d.transactions)
+                .sortedWith(compareByDescending<Transaction> { it.dateEpochDay }.thenByDescending { it.createdAt }))
+    }
+
+    /** Edit loan fields; the linked transaction follows amount/account/date. */
+    fun updateLoan(loan: Loan) = update { d ->
+        d.copy(loans = d.loans.map { if (it.id == loan.id) loan else it },
+            transactions = d.transactions.map { tx ->
+                if (tx.linkId == loan.id && tx.type in TxType.loanTypes &&
+                    (tx.type == TxType.LOAN_OUT || tx.type == TxType.LOAN_IN))
+                    tx.copy(amountCents = loan.principalCents, accountId = loan.accountId,
+                        dateEpochDay = loan.dateEpochDay,
+                        type = if (loan.direction == LoanDirection.LENT) TxType.LOAN_OUT else TxType.LOAN_IN,
+                        updatedAt = System.currentTimeMillis())
+                else tx
+            })
+    }
+
+    /** Delete a loan, its repayments, and all linked transactions (balances corrected). */
+    fun deleteLoan(loanId: String) = update { d ->
+        val repaymentIds = d.repayments.filter { it.loanId == loanId }.map { it.id }.toSet()
+        d.copy(loans = d.loans.filter { it.id != loanId },
+            repayments = d.repayments.filter { it.loanId != loanId },
+            transactions = d.transactions.filter { it.linkId != loanId && it.linkId !in repaymentIds })
+    }
+
+    fun deletePerson(personId: String) = update { d ->
+        val loanIds = d.loans.filter { it.personId == personId }.map { it.id }.toSet()
+        val repaymentIds = d.repayments.filter { it.loanId in loanIds }.map { it.id }.toSet()
+        d.copy(people = d.people.filter { it.id != personId },
+            loans = d.loans.filter { it.personId != personId },
+            repayments = d.repayments.filter { it.loanId !in loanIds },
+            transactions = d.transactions.filter { it.linkId !in loanIds && it.linkId !in repaymentIds })
+    }
+
+    /** Record a (partial or full) repayment; creates the linked money movement. */
+    fun recordRepayment(repayment: Repayment) = update { d ->
+        val loan = d.loans.firstOrNull { it.id == repayment.loanId }
+        val tx = if (repayment.migrated || loan == null) null else Transaction(
+            type = if (loan.direction == LoanDirection.LENT) TxType.REPAY_IN else TxType.REPAY_OUT,
+            amountCents = repayment.amountCents, categoryId = "cat_loan", accountId = repayment.accountId,
+            note = d.person(loan.personId)?.name ?: "", merchant = d.person(loan.personId)?.name ?: "",
+            dateEpochDay = repayment.dateEpochDay, source = "loan", linkId = repayment.id)
+        d.copy(repayments = d.repayments + repayment,
+            transactions = if (tx == null) d.transactions else (listOf(tx) + d.transactions)
+                .sortedWith(compareByDescending<Transaction> { it.dateEpochDay }.thenByDescending { it.createdAt }))
+    }
+
+    fun deleteRepayment(repaymentId: String) = update { d ->
+        d.copy(repayments = d.repayments.filter { it.id != repaymentId },
+            transactions = d.transactions.filter { it.linkId != repaymentId })
+    }
+
+    // ---- Installment plans ----
+    /** Add a plan; a positive down payment posts an expense transaction. */
+    fun addInstallmentPlan(plan: InstallmentPlan) = update { d ->
+        val tx = if (plan.downPaymentCents > 0) Transaction(
+            type = TxType.EXPENSE, amountCents = plan.downPaymentCents,
+            categoryId = plan.categoryId, accountId = plan.accountId,
+            note = plan.title, merchant = plan.seller.ifBlank { plan.title },
+            dateEpochDay = plan.createdAt.let { java.time.Instant.ofEpochMilli(it)
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay() },
+            source = "installment", linkId = plan.id) else null
+        d.copy(installmentPlans = d.installmentPlans + plan,
+            transactions = if (tx == null) d.transactions else (listOf(tx) + d.transactions)
+                .sortedWith(compareByDescending<Transaction> { it.dateEpochDay }.thenByDescending { it.createdAt }))
+    }
+
+    fun updateInstallmentPlan(plan: InstallmentPlan) = update { d ->
+        d.copy(installmentPlans = d.installmentPlans.map { if (it.id == plan.id) plan else it })
+    }
+
+    /** Delete a plan and its linked transactions (down payment + paid installments). */
+    fun deleteInstallmentPlan(planId: String) = update { d ->
+        val itemIds = d.installmentPlans.firstOrNull { it.id == planId }?.items?.map { it.id }?.toSet() ?: emptySet()
+        d.copy(installmentPlans = d.installmentPlans.filter { it.id != planId },
+            transactions = d.transactions.filter { it.linkId != planId && it.linkId !in itemIds })
+    }
+
+    /** Pay one installment from an account; posts the expense transaction. */
+    fun payInstallment(planId: String, itemId: String, accountId: String,
+                       dateEpochDay: Long = LocalDate.now().toEpochDay(),
+                       amountCents: Long? = null) = update { d ->
+        val plan = d.installmentPlans.firstOrNull { it.id == planId } ?: return@update d
+        val item = plan.items.firstOrNull { it.id == itemId } ?: return@update d
+        if (item.paid) return@update d
+        val amount = amountCents ?: item.amountCents
+        val newPlan = plan.copy(items = plan.items.map {
+            if (it.id == itemId) it.copy(paidEpochDay = dateEpochDay, paidAccountId = accountId,
+                paidAmountCents = amount) else it
+        })
+        val tx = Transaction(type = TxType.EXPENSE, amountCents = amount,
+            categoryId = plan.categoryId, accountId = accountId,
+            note = "${plan.title} (${item.index}/${plan.count})",
+            merchant = plan.seller.ifBlank { plan.title },
+            dateEpochDay = dateEpochDay, source = "installment", linkId = item.id)
+        d.copy(installmentPlans = d.installmentPlans.map { if (it.id == planId) newPlan else it },
+            transactions = (listOf(tx) + d.transactions)
+                .sortedWith(compareByDescending<Transaction> { it.dateEpochDay }.thenByDescending { it.createdAt }))
+    }
+
+    /** Undo an installment payment and remove its transaction. */
+    fun unpayInstallment(planId: String, itemId: String) = update { d ->
+        d.copy(installmentPlans = d.installmentPlans.map { plan ->
+            if (plan.id != planId) plan else plan.copy(items = plan.items.map {
+                if (it.id == itemId) it.copy(paidEpochDay = null, paidAccountId = null, paidAmountCents = null) else it
+            })
+        }, transactions = d.transactions.filter { it.linkId != itemId })
+    }
+
     fun updateSettings(s: Settings) = update { it.copy(settings = s) }
 
     /** Post due recurring transactions (auto-post ones), advance next due. Returns count posted. */
@@ -225,12 +350,33 @@ class Repository private constructor(private val ctx: Context) {
                 budgets = listOf(Budget(amountCents = 15000_00), Budget(categoryId = "cat_food", amountCents = 4000_00),
                     Budget(categoryId = "cat_transport", amountCents = 2000_00)),
                 settings = d.settings.copy(sampleData = true),
+                people = d.people.filter { !it.id.startsWith("sample_") } +
+                    Person("sample_ahmed", "Ahmed"),
+                loans = d.loans.filter { !it.id.startsWith("sample_") } + Loan(
+                    id = "sample_loan_1", personId = "sample_ahmed",
+                    direction = LoanDirection.LENT, principalCents = 2000_00,
+                    dateEpochDay = today.minusDays(10).toEpochDay(),
+                    dueEpochDay = today.plusDays(5).toEpochDay(), migrated = true),
+                repayments = d.repayments.filter { !it.id.startsWith("sample_") } + Repayment(
+                    id = "sample_repay_1", loanId = "sample_loan_1", amountCents = 500_00,
+                    dateEpochDay = today.minusDays(3).toEpochDay(), migrated = true),
+                installmentPlans = d.installmentPlans.filter { !it.id.startsWith("sample_") } +
+                    InstallmentPlan(
+                        id = "sample_plan_1", title = "Phone", seller = "Store",
+                        totalCents = 18000_00, downPaymentCents = 3000_00,
+                        installmentCents = 1250_00, count = 12,
+                        startEpochDay = today.plusDays(12).toEpochDay(),
+                        items = InstallmentMath.schedule(15000_00, 12, today.plusDays(12))),
             )
         }
     }
 
     fun clearSampleData() = update { d ->
         d.copy(transactions = d.transactions.filter { it.source != "sample" },
+            people = d.people.filter { !it.id.startsWith("sample_") },
+            loans = d.loans.filter { !it.id.startsWith("sample_") },
+            repayments = d.repayments.filter { !it.id.startsWith("sample_") },
+            installmentPlans = d.installmentPlans.filter { !it.id.startsWith("sample_") },
             settings = d.settings.copy(sampleData = false))
     }
 
@@ -265,7 +411,7 @@ object WidgetBridge {
 
 object JsonCodec {
     fun encode(d: AppData): JSONObject = JSONObject().apply {
-        put("version", 2)
+        put("version", 3)
         put("accounts", JSONArray().also { a -> d.accounts.forEach { a.put(JSONObject()
             .put("id", it.id).put("name", it.name).put("type", it.type).put("icon", it.icon)
             .put("colorHex", it.colorHex).put("openingBalanceCents", it.openingBalanceCents)
@@ -280,7 +426,8 @@ object JsonCodec {
             .put("toAccountId", it.toAccountId ?: JSONObject.NULL).put("note", it.note)
             .put("merchant", it.merchant).put("dateEpochDay", it.dateEpochDay)
             .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt).put("deleted", it.deleted)
-            .put("source", it.source).put("recurringId", it.recurringId ?: JSONObject.NULL)) } })
+            .put("source", it.source).put("recurringId", it.recurringId ?: JSONObject.NULL)
+            .put("linkId", it.linkId ?: JSONObject.NULL)) } })
         put("budgets", JSONArray().also { a -> d.budgets.forEach { a.put(JSONObject()
             .put("id", it.id).put("categoryId", it.categoryId ?: JSONObject.NULL)
             .put("amountCents", it.amountCents)) } })
@@ -302,7 +449,32 @@ object JsonCodec {
             .put("count", it.count).put("lastUsed", it.lastUsed)) } })
         put("settings", JSONObject().put("currency", d.settings.currency).put("theme", d.settings.theme)
             .put("language", d.settings.language).put("onboarded", d.settings.onboarded)
-            .put("sampleData", d.settings.sampleData))
+            .put("sampleData", d.settings.sampleData).put("notifyDue", d.settings.notifyDue))
+        put("people", JSONArray().also { a -> d.people.forEach { a.put(JSONObject()
+            .put("id", it.id).put("name", it.name).put("phone", it.phone).put("note", it.note)
+            .put("createdAt", it.createdAt)) } })
+        put("loans", JSONArray().also { a -> d.loans.forEach { a.put(JSONObject()
+            .put("id", it.id).put("personId", it.personId).put("direction", it.direction)
+            .put("principalCents", it.principalCents).put("accountId", it.accountId)
+            .put("dateEpochDay", it.dateEpochDay).put("dueEpochDay", it.dueEpochDay ?: JSONObject.NULL)
+            .put("note", it.note).put("migrated", it.migrated).put("createdAt", it.createdAt)) } })
+        put("repayments", JSONArray().also { a -> d.repayments.forEach { a.put(JSONObject()
+            .put("id", it.id).put("loanId", it.loanId).put("amountCents", it.amountCents)
+            .put("accountId", it.accountId).put("dateEpochDay", it.dateEpochDay)
+            .put("note", it.note).put("migrated", it.migrated).put("createdAt", it.createdAt)) } })
+        put("installmentPlans", JSONArray().also { a -> d.installmentPlans.forEach { plan -> a.put(JSONObject()
+            .put("id", plan.id).put("title", plan.title).put("seller", plan.seller)
+            .put("totalCents", plan.totalCents).put("downPaymentCents", plan.downPaymentCents)
+            .put("installmentCents", plan.installmentCents).put("count", plan.count)
+            .put("startEpochDay", plan.startEpochDay).put("intervalDays", plan.intervalDays)
+            .put("accountId", plan.accountId).put("categoryId", plan.categoryId)
+            .put("feesNote", plan.feesNote).put("note", plan.note).put("createdAt", plan.createdAt)
+            .put("items", JSONArray().also { ia -> plan.items.forEach { ia.put(JSONObject()
+                .put("id", it.id).put("index", it.index).put("dueEpochDay", it.dueEpochDay)
+                .put("amountCents", it.amountCents)
+                .put("paidEpochDay", it.paidEpochDay ?: JSONObject.NULL)
+                .put("paidAccountId", it.paidAccountId ?: JSONObject.NULL)
+                .put("paidAmountCents", it.paidAmountCents ?: JSONObject.NULL)) } })) } })
     }
 
     private fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -322,7 +494,7 @@ object JsonCodec {
             it.optString("accountId", "acc_cash"), it.strOrNull("toAccountId"), it.optString("note"),
             it.optString("merchant"), it.optLong("dateEpochDay", LocalDate.now().toEpochDay()),
             it.optLong("createdAt"), it.optLong("updatedAt"), it.optBoolean("deleted"),
-            it.optString("source", "manual"), it.strOrNull("recurringId")) } ?: emptyList(),
+            it.optString("source", "manual"), it.strOrNull("recurringId"), it.strOrNull("linkId")) } ?: emptyList(),
         budgets = o.optJSONArray("budgets")?.objs()?.map { Budget(it.optString("id"), it.strOrNull("categoryId"),
             it.optLong("amountCents")) } ?: emptyList(),
         recurring = o.optJSONArray("recurring")?.objs()?.map { Recurring(it.optString("id"),
@@ -340,6 +512,37 @@ object JsonCodec {
             it.optString("categoryId"), it.optInt("count", 1), it.optLong("lastUsed")) } ?: emptyList(),
         settings = o.optJSONObject("settings")?.let { Settings(it.optString("currency", "EGP"),
             it.optString("theme", "system"), it.optString("language", "system"),
-            it.optBoolean("onboarded"), it.optBoolean("sampleData")) } ?: Settings(),
-    )
+            it.optBoolean("onboarded"), it.optBoolean("sampleData"),
+            it.optBoolean("notifyDue", true)) } ?: Settings(),
+        people = o.optJSONArray("people")?.objs()?.map { Person(it.optString("id"), it.optString("name"),
+            it.optString("phone"), it.optString("note"), it.optLong("createdAt")) } ?: emptyList(),
+        loans = o.optJSONArray("loans")?.objs()?.map { Loan(it.optString("id"), it.optString("personId"),
+            it.optString("direction", LoanDirection.LENT), it.optLong("principalCents"),
+            it.optString("accountId", "acc_cash"), it.optLong("dateEpochDay", LocalDate.now().toEpochDay()),
+            it.longOrNull("dueEpochDay"), it.optString("note"), it.optBoolean("migrated"),
+            it.optLong("createdAt")) } ?: emptyList(),
+        repayments = o.optJSONArray("repayments")?.objs()?.map { Repayment(it.optString("id"),
+            it.optString("loanId"), it.optLong("amountCents"), it.optString("accountId", "acc_cash"),
+            it.optLong("dateEpochDay", LocalDate.now().toEpochDay()), it.optString("note"),
+            it.optBoolean("migrated"), it.optLong("createdAt")) } ?: emptyList(),
+        installmentPlans = o.optJSONArray("installmentPlans")?.objs()?.map { plan ->
+            InstallmentPlan(plan.optString("id"), plan.optString("title"), plan.optString("seller"),
+                plan.optLong("totalCents"), plan.optLong("downPaymentCents"),
+                plan.optLong("installmentCents"), plan.optInt("count"),
+                plan.optLong("startEpochDay", LocalDate.now().toEpochDay()), plan.optInt("intervalDays"),
+                plan.optString("accountId", "acc_cash"), plan.optString("categoryId", "cat_shopping"),
+                plan.optString("feesNote"), plan.optString("note"),
+                plan.optJSONArray("items")?.objs()?.map { InstallmentItem(it.optString("id"),
+                    it.optInt("index"), it.optLong("dueEpochDay"), it.optLong("amountCents"),
+                    it.longOrNull("paidEpochDay"), it.strOrNull("paidAccountId"),
+                    it.longOrNull("paidAmountCents")) } ?: emptyList(),
+                plan.optLong("createdAt"))
+        } ?: emptyList(),
+    ).let { d ->
+        // Legacy Debts -> People/Loans/Repayments, losslessly, once.
+        if (d.loans.isEmpty() && d.debts.isNotEmpty()) {
+            val (people, loans, repayments) = LoanMath.migrateDebts(d.debts)
+            d.copy(people = people, loans = loans, repayments = repayments, debts = emptyList())
+        } else d.copy(debts = emptyList())
+    }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.pocketledger.data.Reminders
 import com.pocketledger.data.Repository
 import com.pocketledger.data.WidgetBridge
 import com.pocketledger.ui.PocketApp
@@ -24,6 +25,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         WidgetBridge.refresher = { ctx -> updateAllWidgets(ctx) }
+        runCatching {
+            val repo = Repository.get(this)
+            val lang = when (repo.data.value.settings.language) {
+                "ar" -> "ar"; "en" -> "en"
+                else -> if (resources.configuration.locales[0].language == "ar") "ar" else "en"
+            }
+            Reminders.maybeNotify(this, repo.data.value, lang)
+        }
         readQuickAdd(intent)
         setContent {
             PocketApp(

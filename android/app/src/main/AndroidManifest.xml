@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- INTERNET is used ONLY for the manual "Check for updates" action
-         (GitHub Releases) and downloading the update APK. All financial
-         data stays on-device; nothing is sent anywhere. -->
+    <!-- INTERNET is used for the manual "Check for updates" action
+         (GitHub Releases) and downloading the update APK. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Lets the in-app updater hand the downloaded APK to the installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Due-date reminders for loans/installments; requested only from Settings. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Contextual only: requested when the user opens SMS import. -->
     <uses-permission android:name="android.permission.READ_SMS" />
     <!-- ML Kit merges this in; the app does not need network-state access. -->

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 — 2026-12-16
+
+- **Lending & borrowing, properly** — people with net positions, lend/borrow
+  moving real money from/to your accounts, partial repayments with history,
+  due dates with overdue/due-soon states, and one daily due-date reminder
+  notification (toggle in Settings). Loan movements affect balances but are
+  excluded from income/expense reports. Existing debts migrate automatically
+  and losslessly (no invented transactions, balances unchanged).
+- **Installments** — plans with down payment, generated schedule (monthly or
+  every N days), pay/undo per installment from an account, remaining balance
+  and progress, overdue tracking, due-this-month totals on Home and in More,
+  and remaining commitments shown in the Reports forecast.
+- Sample data now includes an example loan and installment plan.
+
 ## 0.1.2 — 2026-12-16
 
 Versioning restarts at 0.1.2 (Omar's request); versionCode keeps increasing

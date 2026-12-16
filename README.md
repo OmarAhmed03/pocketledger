@@ -24,8 +24,13 @@ merchants and dialect and learns from your corrections.
   income-vs-expense bars (6/12 months), cumulative spending trend,
   month-over-month comparison, top expenses/merchants, spending heatmap
   calendar, budget vs actual, month-end forecast, and insights.
-- **Budgets** (overall + per-category), **recurring** transactions,
-  **savings goals**, and **debts**.
+- **Budgets** (overall + per-category), **recurring** transactions, and
+  **savings goals**.
+- **Lending & borrowing** — people with net positions, partial repayments,
+  due dates and reminders; loan movements update balances without polluting
+  income/expense reports.
+- **Installments** — down payment + generated schedule, pay per installment,
+  remaining balance, overdue tracking, and commitments in the forecast.
 - **Widgets** — Balance, Quick Add, Budget.
 - **Export/backup** — CSV and PDF reports, JSON backup export/import via the
   share sheet.
