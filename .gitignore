@@ -1,0 +1,27 @@
+# Secrets — never commit
+*.keystore
+*.jks
+signing.properties
+keystore.properties
+.env
+*.env
+ai-config.json
+data.json
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+
+# Node (legacy hub)
+node_modules/
