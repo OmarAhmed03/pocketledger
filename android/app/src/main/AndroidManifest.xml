@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Standalone app: no INTERNET permission at all. Everything is on-device. -->
+    <!-- INTERNET is used ONLY for the manual "Check for updates" action
+         (GitHub Releases) and downloading the update APK. All financial
+         data stays on-device; nothing is sent anywhere. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the in-app updater hand the downloaded APK to the installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Contextual only: requested when the user opens SMS import. -->
     <uses-permission android:name="android.permission.READ_SMS" />
-    <!-- ML Kit merges these in; PocketLedger is fully offline, so strip them. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- ML Kit merges this in; the app does not need network-state access. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

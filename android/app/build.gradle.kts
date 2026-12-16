@@ -13,8 +13,8 @@ android {
         applicationId = "com.pocketledger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "0.1.2"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -77,4 +77,5 @@ dependencies {
     // On-device receipt OCR (bundled model, works offline, no Play services needed).
     implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // real org.json for JVM unit tests
 }

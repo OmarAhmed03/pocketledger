@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.2 — 2026-12-16
+
+Versioning restarts at 0.1.2 (Omar's request); versionCode keeps increasing
+(3) so it installs as an update over earlier builds.
+
+- **In-app updates via GitHub Releases** — Settings → About → Check for
+  updates. Manual check only; shows release notes and size, downloads the
+  APK, and hands it to the Android installer. This is the app's only network
+  use; financial data never leaves the phone.
+- Source now lives on GitHub (OmarAhmed03/pocketledger) with CI (build +
+  tests on every push) and a release workflow that publishes signed APKs.
+
 ## 2.0 — 2026-12-16
 
 Ground-up rebuild as a standalone, fully on-device app.

@@ -1872,7 +1872,7 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "2.0"
+        }.getOrNull() ?: "0.1.2"
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -2014,6 +2014,7 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                         Text(versionName, style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    UpdateSection(lang, versionName)
                 }
             }
             item { SectionHeader(S.t("danger_zone", lang)) }
