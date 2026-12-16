@@ -1,0 +1,60 @@
+name: Release
+
+# Run manually from the Actions tab with a version like 2.1.0.
+# Builds the signed release APK and publishes a GitHub Release with it attached.
+# Requires repository secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS,
+# KEY_PASSWORD.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version name (e.g. 2.1.0) — must match versionName in the app'
+        required: true
+      notes:
+        description: 'Release notes (markdown)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pocketledger-release.keystore"
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/pocketledger-release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon
+      - name: Prepare APK asset
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/*.apk "dist/pocketledger-${{ inputs.version }}.apk"
+          sha256sum "dist/pocketledger-${{ inputs.version }}.apk" > "dist/pocketledger-${{ inputs.version }}.apk.sha256"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          gh release create "v${{ inputs.version }}" \
+            "dist/pocketledger-${{ inputs.version }}.apk" \
+            "dist/pocketledger-${{ inputs.version }}.apk.sha256" \
+            --title "PocketLedger ${{ inputs.version }}" \
+            --notes "$NOTES"
