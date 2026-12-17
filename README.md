@@ -1,7 +1,8 @@
 # PocketLedger
 
-A standalone, fully on-device Android money tracker. No account, no cloud, no
-tracking — your financial data never leaves your phone.
+A standalone Android money tracker. No account, no tracking — your financial
+data stays on your phone, with optional cloud AI sentence input using your
+own API keys.
 
 Built for everyday use in Egypt: EGP by default, English and Arabic (full RTL),
 dark/light/system themes, and a smart categorizer that understands Egyptian
@@ -14,10 +15,14 @@ merchants and dialect and learns from your corrections.
 - **Smart categories** — ~28 presets with icons, custom categories, and a
   categorizer (English + Egyptian Arabic) that suggests as you type and learns
   from corrections.
-- **Every input method, all on-device**
+- **Every input method**
   - Fast manual entry
   - Natural-language text: `coffee 85 and taxi 120`, `دفعت ٣٠٠ جنيه مواصلات امبارح`
-  - Voice input (system speech recognizer → natural-language parser)
+  - Optional **cloud AI understanding** with your own free Gemini/Groq keys
+    (Settings → AI): expenses, income, transfers, lending/borrowing,
+    repayments and installments from one sentence, always previewed before
+    saving; the offline parser remains the fallback
+  - Voice input (system speech recognizer → same sentence understanding)
   - Receipt photo OCR (bundled ML Kit, works offline)
   - Optional SMS import with preview and duplicate detection
 - **Reports & analysis** — monthly summary and savings rate, category donut,
@@ -35,15 +40,18 @@ merchants and dialect and learns from your corrections.
 - **Export/backup** — CSV and PDF reports, JSON backup export/import via the
   share sheet.
 - **In-app updates** — optional update check against GitHub Releases
-  (Settings → Check for updates). This is the only feature that uses the
-  network, and only when you ask it to.
+  (Settings → Check for updates), only when you ask it to.
 
 ## Privacy
 
 All data is stored locally on the device. There is no analytics, no ads, and
-no server. The internet permission exists solely for the optional update
-check/download. SMS access is requested only if you open the SMS import
-screen, and messages are parsed on-device.
+no PocketLedger server. The internet permission is used only for the optional
+update check/download and, if you add your own Gemini/Groq API key, for AI
+sentence parsing: then only the sentence you typed (or spoke) plus your
+account, category and person names are sent to that provider — never your
+ledger, balances, or history. Keys are stored encrypted on the device and are
+never included in backups. SMS access is requested only if you open the SMS
+import screen, and messages are parsed on-device.
 
 ## Building
 

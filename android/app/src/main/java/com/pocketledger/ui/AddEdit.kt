@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -63,6 +64,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -82,7 +85,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketledger.NaturalLanguageParser
+import com.pocketledger.data.AiAction
+import com.pocketledger.data.AiContext
+import com.pocketledger.data.AiKeys
+import com.pocketledger.data.AiKind
+import com.pocketledger.data.AiParseResult
+import com.pocketledger.data.AiProvider
 import com.pocketledger.data.Categorizer
+import com.pocketledger.data.CloudAi
+import com.pocketledger.data.InstallmentMath
+import com.pocketledger.data.InstallmentPlan
+import com.pocketledger.data.Loan
+import com.pocketledger.data.LoanDirection
+import com.pocketledger.data.LoanMath
+import com.pocketledger.data.Person
+import com.pocketledger.data.Repayment
 import com.pocketledger.data.Recurring
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
@@ -91,6 +108,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 private data class Draft(
@@ -103,6 +121,7 @@ private data class Draft(
     val confidence: Double,
     val source: String,
     val included: Boolean = true,
+    val action: AiAction? = null,
 )
 
 private fun centsToText(cents: Long): String =
@@ -189,6 +208,10 @@ fun AddEditScreen(
     var errorKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<Draft>>(emptyList()) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var aiParsing by remember { mutableStateOf(false) }
+    var aiNotice by remember { mutableStateOf<String?>(null) }
     var openMenu by remember { mutableStateOf<String?>(null) }
 
     val amountFocus = remember { FocusRequester() }
@@ -227,7 +250,7 @@ fun AddEditScreen(
         }
     }
 
-    fun parseSentence(text: String = sentence) {
+    fun parseOffline(text: String) {
         val parsed = NaturalLanguageParser.parse(text, data.learned, data.categories)
         drafts = parsed.map { p ->
             Draft(
@@ -243,6 +266,67 @@ fun AddEditScreen(
             )
         }
         errorKey = if (parsed.isEmpty()) "no_results" else null
+    }
+
+    fun tr(en: String, ar: String) = if (lang == "ar") ar else en
+
+    fun parseSentence(text: String = sentence) {
+        if (text.isBlank() || aiParsing) return
+        val keys = AiKeys(context)
+        val geminiKey = keys.get(AiProvider.GEMINI)
+        val groqKey = keys.get(AiProvider.GROQ)
+        if (geminiKey == null && groqKey == null) {
+            aiNotice = null
+            parseOffline(text)
+            return
+        }
+        aiParsing = true
+        aiNotice = null
+        errorKey = null
+        scope.launch {
+            val result = CloudAi.parse(
+                text, AiContext.from(repo.data.value, accountId), geminiKey, groqKey,
+            )
+            aiParsing = false
+            when (result) {
+                is AiParseResult.Success -> {
+                    drafts = result.actions.map { a ->
+                        Draft(
+                            type = when (a.kind) {
+                                AiKind.INCOME -> TxType.INCOME
+                                AiKind.TRANSFER -> TxType.TRANSFER
+                                else -> TxType.EXPENSE
+                            },
+                            amountCents = a.amountCents,
+                            categoryId = a.categoryId,
+                            accountId = a.accountId,
+                            note = a.note.ifBlank {
+                                a.personName.ifBlank { a.planTitle }
+                            },
+                            dateEpochDay = a.dateEpochDay,
+                            confidence = a.confidence,
+                            source = "ai",
+                            action = a,
+                        )
+                    }
+                    aiNotice = tr(
+                        "Understood by ${result.provider.label} AI — check before saving.",
+                        "اتفهت بـ ${result.provider.label} — راجع قبل الحفظ.",
+                    )
+                    errorKey = null
+                }
+                is AiParseResult.Failure -> {
+                    parseOffline(text)
+                    aiNotice = if (result.reason == "empty") {
+                        tr("AI found no money action in that sentence.",
+                            "الذكاء الاصطناعي ملقاش حركة فلوس في الجملة دي.")
+                    } else {
+                        tr("AI unavailable — used the offline parser instead.",
+                            "الذكاء الاصطناعي مش متاح — استخدمنا المفسر الأوفلاين.")
+                    }
+                }
+            }
+        }
     }
 
     fun saveManual() {
@@ -288,24 +372,160 @@ fun AddEditScreen(
         onDone()
     }
 
+    fun resolvePerson(a: AiAction): Person {
+        val existing = repo.data.value.people.firstOrNull { it.id == a.personId }
+            ?: LoanMath.findPerson(repo.data.value.people, a.personName)
+        if (existing != null) return existing
+        val person = Person(name = a.personName.ifBlank { "?" })
+        repo.upsertPerson(person)
+        return person
+    }
+
+    fun applyAiAction(a: AiAction) {
+        when (a.kind) {
+            AiKind.EXPENSE, AiKind.INCOME -> repo.addTransaction(
+                Transaction(
+                    type = if (a.kind == AiKind.INCOME) TxType.INCOME else TxType.EXPENSE,
+                    amountCents = a.amountCents, categoryId = a.categoryId,
+                    accountId = a.accountId, note = a.note, merchant = a.note,
+                    dateEpochDay = a.dateEpochDay, source = "ai",
+                ),
+            )
+            AiKind.TRANSFER -> repo.addTransaction(
+                Transaction(
+                    type = TxType.TRANSFER, amountCents = a.amountCents,
+                    categoryId = "cat_other", accountId = a.accountId,
+                    toAccountId = a.toAccountId, note = a.note,
+                    dateEpochDay = a.dateEpochDay, source = "ai",
+                ),
+            )
+            AiKind.LEND, AiKind.BORROW -> {
+                val person = resolvePerson(a)
+                repo.addLoan(
+                    Loan(
+                        personId = person.id,
+                        direction = if (a.kind == AiKind.LEND) LoanDirection.LENT
+                            else LoanDirection.BORROWED,
+                        principalCents = a.amountCents, accountId = a.accountId,
+                        dateEpochDay = a.dateEpochDay, dueEpochDay = a.dueEpochDay,
+                        note = a.note,
+                    ),
+                )
+            }
+            AiKind.REPAYMENT -> {
+                val person = resolvePerson(a)
+                val loan = repo.data.value.loans
+                    .filter {
+                        it.personId == person.id &&
+                            LoanMath.remainingCents(it, repo.data.value.repayments) > 0
+                    }
+                    .minByOrNull { it.dateEpochDay }
+                if (loan != null) {
+                    repo.recordRepayment(
+                        Repayment(
+                            loanId = loan.id, amountCents = a.amountCents,
+                            accountId = a.accountId, dateEpochDay = a.dateEpochDay,
+                            note = a.note,
+                        ),
+                    )
+                }
+            }
+            AiKind.INSTALLMENT_PLAN -> {
+                val financed = (a.totalCents - a.downPaymentCents).coerceAtLeast(0)
+                repo.addInstallmentPlan(
+                    InstallmentPlan(
+                        title = a.planTitle.ifBlank { a.note.ifBlank { "Installments" } },
+                        totalCents = a.totalCents,
+                        downPaymentCents = a.downPaymentCents,
+                        installmentCents = a.installmentCents,
+                        count = a.count,
+                        startEpochDay = a.startEpochDay,
+                        accountId = a.accountId,
+                        categoryId = a.categoryId,
+                        note = a.note,
+                        items = InstallmentMath.schedule(
+                            financed, a.count, LocalDate.ofEpochDay(a.startEpochDay),
+                        ),
+                    ),
+                )
+            }
+            AiKind.INSTALLMENT_PAYMENT -> {
+                val plan = repo.data.value.installmentPlans.firstOrNull { it.id == a.planId }
+                val item = plan?.let { InstallmentMath.nextDue(it) }
+                if (plan != null && item != null) {
+                    repo.payInstallment(
+                        plan.id, item.id, a.accountId, a.dateEpochDay, a.amountCents,
+                    )
+                }
+            }
+        }
+    }
+
     fun confirmDrafts() {
         val included = drafts.filter { it.included }
         if (included.isEmpty()) { errorKey = "no_results"; return }
-        repo.addTransactions(
-            included.map { d ->
-                Transaction(
-                    type = d.type,
-                    amountCents = d.amountCents,
-                    categoryId = d.categoryId,
-                    accountId = d.accountId,
-                    note = d.note,
-                    merchant = d.note,
-                    dateEpochDay = d.dateEpochDay,
-                    source = d.source,
+        // Pre-validate AI actions that need an existing loan/plan so we never
+        // half-apply a batch.
+        for (d in included) {
+            val a = d.action ?: continue
+            when (a.kind) {
+                AiKind.REPAYMENT -> {
+                    val person = repo.data.value.people.firstOrNull { it.id == a.personId }
+                        ?: LoanMath.findPerson(repo.data.value.people, a.personName)
+                    val open = person?.let { p ->
+                        repo.data.value.loans.any {
+                            it.personId == p.id &&
+                                LoanMath.remainingCents(it, repo.data.value.repayments) > 0
+                        }
+                    } ?: false
+                    if (!open) {
+                        aiNotice = tr(
+                            "No open loan with ${a.personName} to repay — uncheck or remove that item.",
+                            "مفيش سلف مفتوح مع ${a.personName} للسداد — شيل العلامة أو احذف العنصر ده.",
+                        )
+                        return
+                    }
+                }
+                AiKind.INSTALLMENT_PAYMENT -> {
+                    val plan = repo.data.value.installmentPlans
+                        .firstOrNull { it.id == a.planId }
+                    if (plan == null || InstallmentMath.nextDue(plan) == null) {
+                        aiNotice = tr(
+                            "That installment plan was not found — uncheck or remove that item.",
+                            "خطة التقسيط دي مش موجودة — شيل العلامة أو احذف العنصر ده.",
+                        )
+                        return
+                    }
+                }
+                AiKind.TRANSFER -> if (a.toAccountId == null || a.toAccountId == d.accountId) {
+                    aiNotice = tr(
+                        "Transfer needs two different accounts — uncheck or remove that item.",
+                        "التحويل محتاج حسابين مختلفين — شيل العلامة أو احذف العنصر ده.",
+                    )
+                    return
+                }
+                else -> Unit
+            }
+        }
+        for (d in included) {
+            val a = d.action
+            if (a == null) {
+                repo.addTransaction(
+                    Transaction(
+                        type = d.type, amountCents = d.amountCents,
+                        categoryId = d.categoryId, accountId = d.accountId,
+                        note = d.note, merchant = d.note,
+                        dateEpochDay = d.dateEpochDay, source = d.source,
+                    ),
                 )
-            },
-        )
-        included.forEach { repo.learn(it.note, it.note, it.categoryId) }
+                repo.learn(d.note, d.note, d.categoryId)
+                continue
+            }
+            applyAiAction(a.copy(accountId = d.accountId, categoryId = d.categoryId))
+            if (a.kind == AiKind.EXPENSE || a.kind == AiKind.INCOME) {
+                repo.learn(d.note, d.note, d.categoryId)
+            }
+        }
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         onDone()
     }
@@ -384,13 +604,30 @@ fun AddEditScreen(
                     Spacer(Modifier.height(Tokens.spaceM))
                     Button(
                         onClick = { parseSentence() },
-                        enabled = sentence.isNotBlank(),
+                        enabled = sentence.isNotBlank() && !aiParsing,
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                         shape = RoundedCornerShape(Tokens.radiusM),
                     ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(Tokens.spaceS))
-                        Text(S.t("understand", lang))
+                        if (aiParsing) {
+                            CircularProgressIndicator(
+                                Modifier.size(20.dp), strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(Tokens.spaceS))
+                            Text(tr("Understanding…", "بنفهم الجملة…"))
+                        } else {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(Tokens.spaceS))
+                            Text(S.t("understand", lang))
+                        }
+                    }
+                    aiNotice?.let { notice ->
+                        Spacer(Modifier.height(Tokens.spaceS))
+                        Text(
+                            notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     if (drafts.isNotEmpty()) {
@@ -953,6 +1190,34 @@ private fun DraftCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                draft.action?.let { a ->
+                    val extra = when (a.kind) {
+                        AiKind.LEND -> if (lang == "ar") "سلف لـ ${a.personName}" else "Lent to ${a.personName}"
+                        AiKind.BORROW -> if (lang == "ar") "استلفت من ${a.personName}" else "Borrowed from ${a.personName}"
+                        AiKind.REPAYMENT -> if (lang == "ar") "سداد مع ${a.personName}" else "Repayment with ${a.personName}"
+                        AiKind.INSTALLMENT_PLAN ->
+                            if (lang == "ar") "تقسيط: ${a.planTitle} · ${a.count} قسط"
+                            else "Installments: ${a.planTitle} · ${a.count} payments"
+                        AiKind.INSTALLMENT_PAYMENT ->
+                            if (lang == "ar") "قسط: ${a.planTitle}" else "Installment: ${a.planTitle}"
+                        AiKind.TRANSFER -> if (lang == "ar") "تحويل بين حساباتك" else "Transfer between your accounts"
+                        else -> ""
+                    }
+                    if (extra.isNotBlank()) {
+                        Text(
+                            extra,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    a.warnings.forEach { w ->
+                        Text(
+                            "⚠ $w",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
             IconButton(onClick = onRemove) {
                 Icon(
@@ -967,21 +1232,28 @@ private fun DraftCard(
         Spacer(Modifier.height(Tokens.spaceS))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
             item(key = "type") {
+                val kindLabel = when (draft.action?.kind) {
+                    AiKind.LEND -> if (lang == "ar") "سلف" else "Lend"
+                    AiKind.BORROW -> if (lang == "ar") "استلاف" else "Borrow"
+                    AiKind.REPAYMENT -> if (lang == "ar") "سداد" else "Repayment"
+                    AiKind.INSTALLMENT_PLAN -> if (lang == "ar") "خطة تقسيط" else "Installment plan"
+                    AiKind.INSTALLMENT_PAYMENT -> if (lang == "ar") "دفع قسط" else "Pay installment"
+                    AiKind.TRANSFER -> S.t("transfer", lang)
+                    else -> if (draft.type == TxType.INCOME) S.t("income", lang)
+                        else S.t("expense", lang)
+                }
                 FilterChip(
                     selected = draft.type == TxType.INCOME,
-                    onClick = onToggleType,
-                    label = {
-                        Text(
-                            if (draft.type == TxType.INCOME) S.t("income", lang)
-                            else S.t("expense", lang),
-                        )
-                    },
+                    onClick = { if (draft.action == null) onToggleType() },
+                    label = { Text(kindLabel) },
                     leadingIcon = {
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(18.dp))
                     },
                 )
             }
-            item(key = "category") {
+            if (categories.isNotEmpty() && draft.action?.kind !in
+                listOf(AiKind.LEND, AiKind.BORROW, AiKind.REPAYMENT, AiKind.TRANSFER)
+            ) item(key = "category") {
                 Box {
                     FilterChip(
                         selected = true,

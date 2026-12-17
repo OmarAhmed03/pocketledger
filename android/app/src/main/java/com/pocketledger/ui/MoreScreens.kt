@@ -1672,7 +1672,7 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.3"
+        }.getOrNull() ?: "0.1.4"
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -1815,6 +1815,8 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                     }
                 }
             }
+            item { SectionHeader(tr(lang, "AI", "الذكاء الاصطناعي")) }
+            item { AiSettingsSection(lang) }
             item { SectionHeader(S.t("about", lang)) }
             item {
                 AppCard(Modifier.fillMaxWidth()) {

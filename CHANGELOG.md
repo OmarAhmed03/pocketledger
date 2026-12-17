@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.4 — 2026-12-16
+
+- **Optional cloud AI sentence input** — paste your own free Gemini and/or
+  Groq API key in Settings → AI (stored encrypted on-device) and natural
+  sentences in English or Egyptian Arabic are understood by AI: expenses,
+  income, transfers, lending/borrowing, repayments, installment plans and
+  installment payments, including multi-item sentences. Gemini is tried
+  first, Groq is the fallback on rate limits/outages. Only the sentence plus
+  account/category/person names are sent; the ledger never leaves the phone.
+  Every parse lands on the preview screen for confirmation, and without keys
+  (or if AI is unavailable) the offline parser handles it as before.
+
 ## 0.1.3 — 2026-12-16
 
 - **Lending & borrowing, properly** — people with net positions, lend/borrow
