@@ -1,8 +1,12 @@
 package com.pocketledger
 
 import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.pocketledger.data.Repository
@@ -10,6 +14,7 @@ import com.pocketledger.data.Settings
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
 import com.pocketledger.data.Usual
+import com.pocketledger.ui.AccountsScreen
 import com.pocketledger.ui.AddEditScreen
 import com.pocketledger.ui.PocketApp
 import com.pocketledger.ui.PocketTheme
@@ -18,15 +23,16 @@ import org.junit.Test
 import java.time.LocalDate
 
 /**
- * Money across several apps and currencies, on a tall screen so the whole
- * Home fits: NBE, Telda, mobile wallet, Thndr, Kast (USD), Bybit (USD), cash.
+ * Money across several apps and currencies: NBE, Telda, mobile wallet, Thndr,
+ * Kast (USD), Bybit (USD), cash. Home shows what a phone shows; the Accounts
+ * screen shows the whole list.
  * Recorded together with [ScreenshotTest] by `gradle :app:recordPaparazziDebug -Pscreenshots`.
  */
 class ScreenshotTestMoney {
 
     @get:Rule
     val paparazzi = Paparazzi(
-        deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 4600),
+        deviceConfig = DeviceConfig.PIXEL_6,
         theme = "android:Theme.Material.NoActionBar",
         showSystemUi = false,
     )
@@ -110,6 +116,17 @@ class ScreenshotTestMoney {
                         accountId = nbe, amountCents = 5_000_00, count = 2, lastEpochDay = 0, toAccountId = kast,
                     ),
                 )
+            }
+        }
+    }
+
+    @Test fun accountsMoney() {
+        val repo = repo("light", "en")
+        snap("13-accounts-money") {
+            PocketTheme(themeSetting = "light", language = "en") {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    AccountsScreen(repo = repo, lang = "en", onBack = {})
+                }
             }
         }
     }

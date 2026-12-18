@@ -678,7 +678,7 @@ private fun MoreHub(repo: Repository, lang: String, go: (MoreDest) -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
+internal fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
     val data by repo.data.collectAsState()
     val currency = data.settings.currency
     var showDialog by remember { mutableStateOf(false) }
