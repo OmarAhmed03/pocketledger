@@ -119,6 +119,18 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun addArabic() {
+        val repo = repo("light", "ar")
+        paparazzi.snapshot(name = "09-add-arabic") {
+            PocketTheme(themeSetting = "light", language = "ar") {
+                AddEditScreen(
+                    repo = repo, lang = "ar", existing = null,
+                    initialType = TxType.EXPENSE, onDone = {}, onClose = {},
+                )
+            }
+        }
+    }
+
     @Test fun homeArabic() {
         val repo = repo("light", "ar")
         paparazzi.snapshot(name = "08-home-arabic") { PocketApp(repo) }

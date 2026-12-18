@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -72,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -104,6 +108,8 @@ import com.pocketledger.data.Recurring
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
+import com.pocketledger.data.Usage
+import com.pocketledger.data.Usual
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -168,6 +174,15 @@ fun AddEditScreen(
     onDone: () -> Unit,
     onDelete: ((Transaction) -> Unit)? = null,
     onClose: (() -> Unit)? = null,
+    // "manual" or "nl"; null opens the mode this user reaches for most.
+    initialMode: String? = null,
+    // A sentence typed or spoken elsewhere (Home): opens in sentence mode, already parsed.
+    initialSentence: String? = null,
+    initialSentenceSource: String? = null,
+    // One of the user's usuals / past places to start from.
+    prefill: Usual? = null,
+    // "Repeat today" on an existing transaction.
+    onRepeat: ((Transaction) -> Unit)? = null,
 ) {
     val data by repo.data.collectAsState()
     val currency = data.settings.currency
@@ -177,34 +192,69 @@ fun AddEditScreen(
         data.accounts.filter { !it.archived }.sortedBy { it.sortOrder }
     }
     val defaultAccountId = accounts.firstOrNull()?.id ?: "acc_cash"
-    val defaultToAccountId = accounts.firstOrNull { it.id != (existing?.accountId ?: defaultAccountId) }?.id
-        ?: defaultAccountId
+    // Start from the account this user actually uses for this kind of entry.
+    val initialAccountId = remember {
+        existing?.accountId
+            ?: prefill?.accountId?.takeIf { id -> accounts.any { it.id == id } }
+            ?: Usage.preferredAccountId(data, initialType)
+            ?: defaultAccountId
+    }
 
-    var mode by rememberSaveable { mutableStateOf("manual") }
-    var type by rememberSaveable { mutableStateOf(existing?.type ?: initialType) }
+    var mode by rememberSaveable {
+        mutableStateOf(
+            when {
+                existing != null || prefill != null -> Usage.MODE_MANUAL
+                initialSentence != null -> Usage.MODE_SENTENCE
+                initialMode != null -> initialMode
+                else -> Usage.preferredInputMode(data.transactions)
+            },
+        )
+    }
+    var type by rememberSaveable { mutableStateOf(existing?.type ?: prefill?.type ?: initialType) }
     var amountText by rememberSaveable {
-        mutableStateOf(existing?.let { centsToText(it.amountCents) } ?: "")
+        mutableStateOf(
+            existing?.let { centsToText(it.amountCents) }
+                ?: prefill?.takeIf { it.fixedAmount }?.let { centsToText(it.amountCents) }
+                ?: "",
+        )
     }
     var categoryId by rememberSaveable {
         mutableStateOf(
-            existing?.categoryId ?: when (initialType) {
+            existing?.categoryId ?: prefill?.categoryId ?: when (initialType) {
                 TxType.INCOME -> "cat_other_income"
                 else -> "cat_other"
             },
         )
     }
-    var categoryTouched by rememberSaveable { mutableStateOf(existing != null) }
+    var categoryTouched by rememberSaveable { mutableStateOf(existing != null || prefill != null) }
     var showAllCategories by rememberSaveable { mutableStateOf(false) }
-    var accountId by rememberSaveable { mutableStateOf(existing?.accountId ?: defaultAccountId) }
-    var toAccountId by rememberSaveable { mutableStateOf(existing?.toAccountId ?: defaultToAccountId) }
-    var note by rememberSaveable { mutableStateOf(existing?.note ?: "") }
-    var merchant by rememberSaveable { mutableStateOf(existing?.merchant ?: "") }
+    var accountId by rememberSaveable { mutableStateOf(initialAccountId) }
+    var accountTouched by rememberSaveable { mutableStateOf(existing != null || prefill != null) }
+    var toAccountId by rememberSaveable {
+        mutableStateOf(
+            existing?.toAccountId
+                ?: Usage.preferredTransferTarget(data, initialAccountId)
+                ?: accounts.firstOrNull { it.id != initialAccountId }?.id
+                ?: initialAccountId,
+        )
+    }
+    var note by rememberSaveable {
+        mutableStateOf(
+            existing?.note
+                ?: prefill?.let { p -> p.note.takeIf { !it.equals(p.merchant, ignoreCase = true) } }
+                ?: "",
+        )
+    }
+    var merchant by rememberSaveable {
+        mutableStateOf(existing?.merchant ?: prefill?.let { it.merchant.ifBlank { it.label } } ?: "")
+    }
+    var merchantFocused by remember { mutableStateOf(false) }
     var dateEpochDay by rememberSaveable {
         mutableStateOf(existing?.dateEpochDay ?: LocalDate.now().toEpochDay())
     }
     var makeRecurring by rememberSaveable { mutableStateOf(false) }
-    var source by rememberSaveable { mutableStateOf(existing?.source ?: "manual") }
-    var sentence by rememberSaveable { mutableStateOf("") }
+    var source by rememberSaveable { mutableStateOf(existing?.source ?: initialSentenceSource ?: "manual") }
+    var sentence by rememberSaveable { mutableStateOf(initialSentence ?: "") }
     var errorKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<Draft>>(emptyList()) }
@@ -215,12 +265,32 @@ fun AddEditScreen(
     var openMenu by remember { mutableStateOf<String?>(null) }
 
     val amountFocus = remember { FocusRequester() }
+    val sentenceFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        if (existing == null) runCatching { amountFocus.requestFocus() }
+        if (existing == null) runCatching {
+            if (mode == Usage.MODE_SENTENCE) {
+                if (initialSentence == null) sentenceFocus.requestFocus()
+            } else {
+                amountFocus.requestFocus()
+            }
+        }
     }
 
-    val categoriesForType = remember(data, type) {
-        data.categories.filter { !it.archived && it.type == type }.sortedBy { it.sortOrder }
+    // Most-used categories first, so the usual ones are always on screen.
+    val categoriesForType = remember(data, type) { Usage.rankedCategories(data, type) }
+
+    // Places/notes from the user's own history, matching what they type.
+    val merchantSuggestions = remember(data, merchant, type) {
+        if (type == TxType.TRANSFER) emptyList()
+        else Usage.merchantSuggestions(data, merchant, type).filter { it.label != merchant.trim() }
+    }
+
+    // Amounts the user keeps entering (for the chosen category once there is one).
+    val frequentAmounts = remember(data, type, categoryId, categoryTouched) {
+        if (type == TxType.TRANSFER) emptyList()
+        else Usage.frequentAmounts(
+            data, type, categoryId.takeIf { categoryTouched || !it.contains("other") },
+        )
     }
 
     val suggestion = remember(note, merchant, type, data.learned, data.categories) {
@@ -248,6 +318,33 @@ fun AddEditScreen(
             showAllCategories = false
             categoryId = defaultCategoryFor(newType)
         }
+        // Follow the user's habit for this kind of entry unless they chose an account.
+        if (!accountTouched) {
+            accountId = Usage.preferredAccountId(data, newType) ?: accountId
+        }
+        if (newType == TxType.TRANSFER && (!accountTouched || toAccountId == accountId)) {
+            toAccountId = Usage.preferredTransferTarget(data, accountId)
+                ?: accounts.firstOrNull { it.id != accountId }?.id
+                ?: toAccountId
+        }
+    }
+
+    /** Fill the form from a past entry the user picked (place, category, account, amount). */
+    fun applyUsual(u: Usual) {
+        merchant = u.merchant.ifBlank { u.label }
+        if (note.isBlank() && u.note.isNotBlank() && !u.note.equals(merchant, ignoreCase = true)) {
+            note = u.note
+        }
+        if (u.type == type && data.category(u.categoryId) != null) {
+            categoryId = u.categoryId
+            categoryTouched = true
+        }
+        if (!accountTouched && accounts.any { it.id == u.accountId }) accountId = u.accountId
+        if (parseAmountCents(amountText) == null && u.fixedAmount) {
+            amountText = centsToText(u.amountCents)
+        }
+        errorKey = null
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
     fun parseOffline(text: String) {
@@ -326,6 +423,13 @@ fun AddEditScreen(
                     }
                 }
             }
+        }
+    }
+
+    // A sentence typed or spoken on Home arrives already understood.
+    LaunchedEffect(Unit) {
+        if (existing == null && !initialSentence.isNullOrBlank() && drafts.isEmpty()) {
+            parseSentence(initialSentence)
         }
     }
 
@@ -592,7 +696,8 @@ fun AddEditScreen(
                     OutlinedTextField(
                         value = sentence,
                         onValueChange = { sentence = it; errorKey = null },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)
+                            .focusRequester(sentenceFocus),
                         label = { Text(S.t("type_sentence", lang)) },
                         placeholder = { Text(S.t("sentence_hint", lang)) },
                         shape = RoundedCornerShape(Tokens.radiusM),
@@ -600,6 +705,7 @@ fun AddEditScreen(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Done,
                         ),
+                        keyboardActions = KeyboardActions(onDone = { parseSentence() }),
                     )
                     Spacer(Modifier.height(Tokens.spaceM))
                     Button(
@@ -722,7 +828,21 @@ fun AddEditScreen(
                             Tokens.spaceS, Alignment.CenterHorizontally,
                         ),
                     ) {
-                        items(listOf(50L, 100L, 200L, 500L), key = { it }) { preset ->
+                        // The amounts this user keeps entering: one tap sets them.
+                        items(frequentAmounts, key = { "freq-$it" }) { cents ->
+                            FilterChip(
+                                selected = parseAmountCents(amountText) == cents,
+                                onClick = {
+                                    amountText = centsToText(cents)
+                                    errorKey = null
+                                },
+                                label = { Text(fmtMoney(cents, currency, lang)) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.History, contentDescription = null, Modifier.size(16.dp))
+                                },
+                            )
+                        }
+                        items(listOf(50L, 100L, 200L, 500L), key = { "plus-$it" }) { preset ->
                             AssistChip(
                                 onClick = {
                                     val current = parseAmountCents(amountText) ?: 0L
@@ -738,7 +858,8 @@ fun AddEditScreen(
                     OutlinedTextField(
                         value = merchant,
                         onValueChange = { merchant = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth()
+                            .onFocusChanged { merchantFocused = it.isFocused },
                         label = { Text("${S.t("merchant", lang)} (${S.t("optional", lang)})") },
                         placeholder = { Text(S.t("merchant_hint", lang)) },
                         leadingIcon = { Icon(Icons.Filled.Store, contentDescription = null) },
@@ -749,6 +870,49 @@ fun AddEditScreen(
                             imeAction = ImeAction.Next,
                         ),
                     )
+                    // Past places from the user's own history: one tap fills
+                    // the place, category, usual account and usual amount.
+                    val showHistory = merchantSuggestions.isNotEmpty() &&
+                        (merchantFocused || (existing == null && merchant.isBlank()))
+                    if (showHistory) {
+                        Spacer(Modifier.height(Tokens.spaceS))
+                        Text(
+                            S.t("from_history", lang),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(Tokens.spaceXs))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
+                            items(
+                                merchantSuggestions,
+                                key = { "${it.type}-${it.label}-${it.categoryId}" },
+                            ) { u ->
+                                val cat = data.category(u.categoryId)
+                                AssistChip(
+                                    onClick = { applyUsual(u) },
+                                    label = {
+                                        Text(
+                                            if (u.fixedAmount) {
+                                                "${u.label} · ${fmtMoney(u.amountCents, currency, lang)}"
+                                            } else {
+                                                u.label
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            iconFor(cat?.icon ?: "label"),
+                                            contentDescription = null,
+                                            tint = parseColor(cat?.colorHex ?: "#5A6C7D"),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(Tokens.spaceM))
                     OutlinedTextField(
                         value = note,
@@ -889,6 +1053,7 @@ fun AddEditScreen(
                             onSelect = { picked ->
                                 if (picked == toAccountId) toAccountId = accountId
                                 accountId = picked
+                                accountTouched = true
                                 errorKey = null
                             },
                         )
@@ -917,6 +1082,7 @@ fun AddEditScreen(
                             onSelect = { picked ->
                                 if (picked == accountId) accountId = toAccountId
                                 toAccountId = picked
+                                accountTouched = true
                                 errorKey = null
                             },
                         )
@@ -926,7 +1092,7 @@ fun AddEditScreen(
                         AccountChips(
                             accounts = accounts,
                             selectedId = accountId,
-                            onSelect = { accountId = it },
+                            onSelect = { accountId = it; accountTouched = true },
                         )
                     }
                     Spacer(Modifier.height(Tokens.spaceL))
@@ -1075,6 +1241,24 @@ fun AddEditScreen(
                                         S.t("delete", lang),
                                         color = MaterialTheme.colorScheme.error,
                                     )
+                                }
+                                // Same thing again today (coffee, taxi, the usual groceries).
+                                val repeatable = onRepeat != null && existing.linkId == null &&
+                                    existing.type in setOf(TxType.EXPENSE, TxType.INCOME, TxType.TRANSFER)
+                                if (repeatable) {
+                                    OutlinedButton(
+                                        onClick = { onRepeat?.invoke(existing) },
+                                        modifier = Modifier.height(56.dp)
+                                            .semantics { contentDescription = S.t("repeat_today", lang) },
+                                        shape = RoundedCornerShape(Tokens.radiusM),
+                                        contentPadding = PaddingValues(horizontal = Tokens.spaceL),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Repeat,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
                                 }
                             }
                             Button(

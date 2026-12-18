@@ -36,7 +36,11 @@ merchants and dialect and learns from your corrections.
   income/expense reports.
 - **Installments** — down payment + generated schedule, pay per installment,
   remaining balance, overdue tracking, and commitments in the forecast.
-- **Widgets** — Balance, Quick Add, Budget.
+- **Adapts to you** — learns on-device from your own entries: your usuals as
+  one-tap shortcuts, the input mode and account you use most, most-used
+  categories first, frequent amounts, past places as you type, and a daily
+  budget allowance. Nothing extra is stored or sent anywhere.
+- **Widgets** — Balance, Quick Add (with your usuals), Budget.
 - **Export/backup** — CSV and PDF reports, JSON backup export/import via the
   share sheet.
 - **In-app updates** — optional update check against GitHub Releases
@@ -62,7 +66,12 @@ cd android
 gradle :app:assembleDebug        # debug APK
 gradle :app:testDebugUnitTest    # unit tests
 gradle :app:assembleRelease      # release APK (R8-minified)
+gradle :app:recordPaparazziDebug -Pscreenshots   # render screen PNGs
 ```
+
+CI builds and tests every push to `main` and `claude/**` branches and every
+pull request; on branches it also renders the main screens with Paparazzi
+and attaches them to the run as a `screenshots` artifact.
 
 Release signing reads credentials from environment variables
 (`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) or an

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.1.5 — unreleased
+
+The app now adapts to how you use it — learned on your phone from your own
+entries, with no tracking and nothing extra stored.
+
+- **Home is built for daily entry** — type or say what you spent right on
+  Home ("coffee 85 and taxi 120") and it opens already understood for a quick
+  check; income and transfer are one tap away. A greeting, today's spending
+  next to this month's totals, and recent activity higher up.
+- **Your usuals** — things you record again and again show up on Home as
+  chips. Tap to add instantly (with Undo), or hold to edit first; when the
+  amount varies (groceries) a tap opens it with everything but the amount
+  filled in.
+- **Add screen learns your habits** — opens in the mode you use most
+  (sentence or manual form), defaults to the account you actually pay with
+  for that kind of entry, lists your most-used categories first, offers the
+  amounts you keep entering, and suggests past places as you type: one tap
+  fills the place, category, account and usual amount.
+- **Repeat today** — open any past transaction and repeat it for today in
+  one tap (with Undo).
+- **Budget per day** — the monthly budget card shows roughly how much you can
+  spend per day for the rest of the month, highlighted when today is over it.
+- **Activity** — search ignores Arabic spelling variants (ة/ه, أ/ا, Arabic
+  digits), shows money out/in totals for whatever is filtered, and adds a
+  "Last month" filter.
+- **Quick Add widget** — its three preset buttons become your own usuals
+  (for example "Coffee 85"), falling back to 50/100/200 until there is
+  enough history.
+
 ## 0.1.4 — 2026-12-16
 
 - **Optional cloud AI sentence input** — paste your own free Gemini and/or

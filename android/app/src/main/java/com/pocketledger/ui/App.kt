@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
+import com.pocketledger.data.Usual
+import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +78,15 @@ import kotlinx.coroutines.withContext
 private enum class Tab { HOME, ACTIVITY, REPORTS, MORE }
 
 private sealed interface Overlay {
-    data class Add(val type: String, val instanceKey: String = UUID.randomUUID().toString()) : Overlay
+    data class Add(
+        val type: String,
+        val instanceKey: String = UUID.randomUUID().toString(),
+        // null = open in the input mode this user reaches for most.
+        val mode: String? = null,
+        val sentence: String? = null,
+        val sentenceSource: String? = null,
+        val prefill: Usual? = null,
+    ) : Overlay
     data class Edit(val tx: Transaction) : Overlay
     object Sms : Overlay
 }
@@ -125,7 +135,11 @@ fun PocketApp(
     }
     LaunchedEffect(initialAddNonce, settings.onboarded) {
         if (initialAddNonce > 0 && initialAddType != null && settings.onboarded) {
-            overlay = Overlay.Add(initialAddType)
+            // Widget "+ Income" opens the form; "+ Expense" opens the mode the user prefers.
+            overlay = Overlay.Add(
+                initialAddType,
+                mode = if (initialAddType == TxType.EXPENSE) null else "manual",
+            )
         }
     }
 
@@ -134,6 +148,48 @@ fun PocketApp(
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
         }
+    }
+
+    /** Add [tx] now and offer to take it back (usuals, "repeat today"). */
+    fun addWithUndo(tx: Transaction, message: String) {
+        repo.addTransaction(tx)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = S.t("undo", lang),
+                withDismissAction = true,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) repo.deleteTransaction(tx.id)
+        }
+    }
+
+    /** One tap on a usual: add it as-is today, or open it when the amount varies. */
+    fun addUsual(u: Usual) {
+        if (!u.fixedAmount) {
+            overlay = Overlay.Add(u.type, prefill = u)
+            return
+        }
+        val tx = Transaction(
+            type = u.type, amountCents = u.amountCents, categoryId = u.categoryId,
+            accountId = u.accountId, merchant = u.merchant.ifBlank { u.label },
+            note = if (u.note.equals(u.merchant, ignoreCase = true)) "" else u.note,
+            source = "manual",
+        )
+        addWithUndo(tx, "${S.t("added_usual", lang)} · ${u.label} · ${fmtMoney(u.amountCents, settings.currency, lang)}")
+    }
+
+    fun repeatToday(tx: Transaction) {
+        val now = System.currentTimeMillis()
+        addWithUndo(
+            tx.copy(
+                id = UUID.randomUUID().toString(), dateEpochDay = LocalDate.now().toEpochDay(),
+                createdAt = now, updatedAt = now, deleted = false, source = "manual",
+                recurringId = null, linkId = null,
+            ),
+            S.t("added_again", lang),
+        )
     }
 
     fun deleteWithUndo(tx: Transaction) {
@@ -250,7 +306,15 @@ fun PocketApp(
                                     onEditTx = { overlay = Overlay.Edit(it) },
                                     onSeeAll = { tabName = Tab.ACTIVITY.name },
                                     onOpenReports = { tabName = Tab.REPORTS.name },
-                                    onAddType = { overlay = Overlay.Add(it) },
+                                    // Income/transfer buttons mean "the form", not a sentence.
+                                    onAddType = { overlay = Overlay.Add(it, mode = "manual") },
+                                    onSentence = { text, source ->
+                                        overlay = Overlay.Add(
+                                            TxType.EXPENSE, sentence = text, sentenceSource = source,
+                                        )
+                                    },
+                                    onUsual = { addUsual(it) },
+                                    onUsualEdit = { overlay = Overlay.Add(it.type, prefill = it) },
                                 )
                                 Tab.ACTIVITY -> TransactionsScreen(
                                     repo = repo,
@@ -284,6 +348,10 @@ fun PocketApp(
                                     showMessage(S.t("saved_tx", lang))
                                 },
                                 onClose = { overlay = null },
+                                initialMode = current.mode,
+                                initialSentence = current.sentence,
+                                initialSentenceSource = current.sentenceSource,
+                                prefill = current.prefill,
                             )
                         }
                         is Overlay.Edit -> key(current.tx.id) {
@@ -301,6 +369,10 @@ fun PocketApp(
                                     deleteWithUndo(tx)
                                 },
                                 onClose = { overlay = null },
+                                onRepeat = { tx ->
+                                    overlay = null
+                                    repeatToday(tx)
+                                },
                             )
                         }
                         Overlay.Sms -> SmsImportScreen(

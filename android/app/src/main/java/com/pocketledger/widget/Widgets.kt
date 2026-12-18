@@ -18,6 +18,7 @@ import com.pocketledger.data.Repository
 import com.pocketledger.data.Reports
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
+import com.pocketledger.data.Usage
 import com.pocketledger.ui.S
 import com.pocketledger.ui.fmtMoney
 import java.util.Locale
@@ -94,9 +95,29 @@ class BalanceWidget : AppWidgetProvider() {
     }
 }
 
+/** A one-tap widget button: one of the user's usuals, or a plain amount until there are enough. */
+private data class WidgetPreset(
+    val label: String?,
+    val amountCents: Long,
+    val categoryId: String,
+    val accountId: String?,
+    val merchant: String,
+)
+
+/** The user's top fixed-amount expenses ("Coffee 85"), padded with 50/100/200. */
+private fun widgetPresets(data: AppData): List<WidgetPreset> {
+    val usuals = Usage.usuals(data, limit = 12)
+        .filter { it.fixedAmount && it.type == TxType.EXPENSE }
+        .take(3)
+        .map { WidgetPreset(it.label, it.amountCents, it.categoryId, it.accountId, it.merchant.ifBlank { it.label }) }
+    val plain = listOf(50L, 100L, 200L).map { WidgetPreset(null, it * 100, "cat_other", null, "") }
+    return (usuals + plain).take(3)
+}
+
 /**
- * 2) Quick add: preset amounts post an expense immediately (Cash / Other,
- * editable later in the app); the + buttons open the add screen.
+ * 2) Quick add: the three preset buttons are the user's own usuals (falling
+ * back to plain amounts) and post the expense immediately, editable later in
+ * the app; the + buttons open the add screen.
  */
 class QuickAddWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
@@ -106,17 +127,25 @@ class QuickAddWidget : AppWidgetProvider() {
         ids.forEach { id ->
             val v = RemoteViews(ctx.packageName, R.layout.widget_quick)
             v.setTextViewText(R.id.qTitle, S.t("quick_add", lang))
-            listOf(R.id.q50 to 50L, R.id.q100 to 100L, R.id.q200 to 200L)
-                .forEach { (viewId, amount) ->
-                    v.setTextViewText(viewId, "- " + fmtMoney(amount * 100, currency, lang))
+            listOf(R.id.q50, R.id.q100, R.id.q200).zip(widgetPresets(data))
+                .forEachIndexed { index, (viewId, preset) ->
+                    val money = fmtMoney(preset.amountCents, currency, lang)
+                    v.setTextViewText(viewId, if (preset.label != null) "${preset.label}\n$money" else "- $money")
                     val intent = Intent(ctx, QuickAddReceiver::class.java)
                         .setAction("com.pocketledger.QUICK_ADD")
-                        .setData(Uri.parse("pocketledger://widget/quick/$amount"))
-                        .putExtra("amountCents", amount * 100)
+                        // Distinct data per preset so PendingIntents never collapse.
+                        .setData(Uri.parse(
+                            "pocketledger://widget/quick/$index/${preset.amountCents}/" +
+                                Uri.encode(preset.label ?: "") + "/" + preset.categoryId,
+                        ))
+                        .putExtra("amountCents", preset.amountCents)
+                        .putExtra("categoryId", preset.categoryId)
+                        .putExtra("accountId", preset.accountId)
+                        .putExtra("merchant", preset.merchant)
                     v.setOnClickPendingIntent(
                         viewId,
                         PendingIntent.getBroadcast(
-                            ctx, amount.toInt(), intent,
+                            ctx, 100 + index, intent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                         ),
                     )
@@ -151,22 +180,31 @@ class QuickAddReceiver : BroadcastReceiver() {
         val repo = Repository.get(ctx)
         val data = repo.data.value
         val lang = langOf(data)
-        val accountId = data.accounts.firstOrNull { it.id == "acc_cash" && !it.archived }?.id
+        val active = data.accounts.filter { !it.archived }.map { it.id }.toSet()
+        val accountId = intent.getStringExtra("accountId")?.takeIf { it in active }
+            ?: Usage.preferredAccountId(data, TxType.EXPENSE)
+            ?: data.accounts.firstOrNull { it.id == "acc_cash" && !it.archived }?.id
             ?: data.accounts.firstOrNull { !it.archived }?.id
             ?: "acc_cash"
+        val categoryId = intent.getStringExtra("categoryId")
+            ?.takeIf { id -> data.categories.any { it.id == id && !it.archived } }
+            ?: "cat_other"
+        val merchant = intent.getStringExtra("merchant").orEmpty()
         repo.addTransaction(
             Transaction(
                 type = TxType.EXPENSE,
                 amountCents = cents,
-                categoryId = "cat_other",
+                categoryId = categoryId,
                 accountId = accountId,
-                note = S.t("quick_add", lang),
+                merchant = merchant,
+                note = if (merchant.isBlank()) S.t("quick_add", lang) else "",
                 source = "manual",
             )
         )
         Toast.makeText(
             ctx,
-            S.t("saved_tx", lang) + " · -" + fmtMoney(cents, data.settings.currency, lang),
+            S.t("saved_tx", lang) + " · " + (if (merchant.isBlank()) "" else "$merchant ") +
+                "-" + fmtMoney(cents, data.settings.currency, lang),
             Toast.LENGTH_SHORT,
         ).show()
         updateAllWidgets(ctx)

@@ -86,6 +86,14 @@ object S {
         "share" to "Share", "import_done" to "Backup imported", "import_failed" to "That file is not a PocketLedger backup.",
         "export_done" to "Ready to share", "learned" to "Learned from you",
         "make_recurring" to "Repeat this", "every" to "Every",
+        "repeat_today" to "Repeat today", "added_again" to "Added again for today",
+        "from_history" to "From your history", "usuals" to "Your usuals",
+        "usuals_hint" to "Tap to add instantly · hold to edit first",
+        "good_morning" to "Good morning", "good_afternoon" to "Good afternoon",
+        "good_evening" to "Good evening", "spent_today" to "Today",
+        "last_month" to "Last month", "quick_entry_hint" to "coffee 85 and taxi 120",
+        "quick_entry_label" to "What did you spend?", "added_usual" to "Added",
+        "safe_per_day" to "a day for the rest of the month",
     )
     private val ar = mapOf(
         "app_name" to "PocketLedger",
@@ -171,6 +179,14 @@ object S {
         "share" to "مشاركة", "import_done" to "تم استيراد النسخة الاحتياطية", "import_failed" to "الملف ده مش نسخة PocketLedger احتياطية.",
         "export_done" to "جاهز للمشاركة", "learned" to "اتعلم منك",
         "make_recurring" to "كرر ده", "every" to "كل",
+        "repeat_today" to "كررها النهاردة", "added_again" to "اتضافت تاني للنهاردة",
+        "from_history" to "من اللي سجلته قبل كده", "usuals" to "المعتاد بتاعك",
+        "usuals_hint" to "دوسة تضيفها على طول · ضغطة طويلة تعدّلها الأول",
+        "good_morning" to "صباح الخير", "good_afternoon" to "نهارك سعيد",
+        "good_evening" to "مساء الخير", "spent_today" to "النهاردة",
+        "last_month" to "الشهر اللي فات", "quick_entry_hint" to "قهوة 85 و تاكسي 120",
+        "quick_entry_label" to "صرفت إيه؟", "added_usual" to "اتضافت",
+        "safe_per_day" to "في اليوم لباقي الشهر",
     )
     fun t(key: String, lang: String): String =
         (if (lang == "ar") ar[key] else null) ?: en[key] ?: key

@@ -1672,7 +1672,7 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.4"
+        }.getOrNull() ?: "0.1.5"
     }
 
     Column(Modifier.fillMaxSize()) {
