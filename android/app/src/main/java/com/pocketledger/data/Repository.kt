@@ -282,6 +282,33 @@ class Repository private constructor(private val ctx: Context) {
 
     fun updateSettings(s: Settings) = update { it.copy(settings = s) }
 
+    // ---- Accounts across apps and currencies ----
+    /** Save exchange rates (main-currency units per unit), fetched or typed in. */
+    fun setRates(rates: Map<String, Double>, source: String) = update { d ->
+        d.copy(settings = d.settings.copy(rates = d.settings.rates + rates,
+            ratesUpdatedAt = System.currentTimeMillis(), ratesSource = source))
+    }
+
+    /** Add an account from a known template (NBE, Telda, ...); returns its id. */
+    fun addProviderAccount(key: String, lang: String): String? {
+        var id: String? = null
+        update { d ->
+            val existing = d.accounts.firstOrNull { !it.archived && Providers.of(it)?.key == key }
+            if (existing != null) { id = existing.id; return@update d }
+            val acc = Providers.newAccount(d, key, lang) ?: return@update d
+            id = acc.id
+            d.copy(accounts = d.accounts + acc)
+        }
+        return id
+    }
+
+    /** Bring an investment account to the value the user reads in its app today. */
+    fun setAccountValue(accountId: String, valueCents: Long,
+                        dateEpochDay: Long = LocalDate.now().toEpochDay()) {
+        val tx = Valuation.adjustment(_data.value, accountId, valueCents, dateEpochDay) ?: return
+        addTransaction(tx)
+    }
+
     /** Post due recurring transactions (auto-post ones), advance next due. Returns count posted. */
     fun processRecurring(today: LocalDate = LocalDate.now()): Int {
         var posted = 0
@@ -415,7 +442,8 @@ object JsonCodec {
         put("accounts", JSONArray().also { a -> d.accounts.forEach { a.put(JSONObject()
             .put("id", it.id).put("name", it.name).put("type", it.type).put("icon", it.icon)
             .put("colorHex", it.colorHex).put("openingBalanceCents", it.openingBalanceCents)
-            .put("archived", it.archived).put("sortOrder", it.sortOrder)) } })
+            .put("archived", it.archived).put("sortOrder", it.sortOrder)
+            .put("currency", it.currency).put("provider", it.provider)) } })
         put("categories", JSONArray().also { a -> d.categories.forEach { a.put(JSONObject()
             .put("id", it.id).put("nameEn", it.nameEn).put("nameAr", it.nameAr).put("type", it.type)
             .put("icon", it.icon).put("colorHex", it.colorHex).put("custom", it.custom)
@@ -427,7 +455,9 @@ object JsonCodec {
             .put("merchant", it.merchant).put("dateEpochDay", it.dateEpochDay)
             .put("createdAt", it.createdAt).put("updatedAt", it.updatedAt).put("deleted", it.deleted)
             .put("source", it.source).put("recurringId", it.recurringId ?: JSONObject.NULL)
-            .put("linkId", it.linkId ?: JSONObject.NULL)) } })
+            .put("linkId", it.linkId ?: JSONObject.NULL)
+            .put("toAmountCents", it.toAmountCents ?: JSONObject.NULL)
+            .put("baseCents", it.baseCents ?: JSONObject.NULL)) } })
         put("budgets", JSONArray().also { a -> d.budgets.forEach { a.put(JSONObject()
             .put("id", it.id).put("categoryId", it.categoryId ?: JSONObject.NULL)
             .put("amountCents", it.amountCents)) } })
@@ -449,7 +479,9 @@ object JsonCodec {
             .put("count", it.count).put("lastUsed", it.lastUsed)) } })
         put("settings", JSONObject().put("currency", d.settings.currency).put("theme", d.settings.theme)
             .put("language", d.settings.language).put("onboarded", d.settings.onboarded)
-            .put("sampleData", d.settings.sampleData).put("notifyDue", d.settings.notifyDue))
+            .put("sampleData", d.settings.sampleData).put("notifyDue", d.settings.notifyDue)
+            .put("rates", JSONObject().also { r -> d.settings.rates.forEach { (k, v) -> r.put(k, v) } })
+            .put("ratesUpdatedAt", d.settings.ratesUpdatedAt).put("ratesSource", d.settings.ratesSource))
         put("people", JSONArray().also { a -> d.people.forEach { a.put(JSONObject()
             .put("id", it.id).put("name", it.name).put("phone", it.phone).put("note", it.note)
             .put("createdAt", it.createdAt)) } })
@@ -484,7 +516,8 @@ object JsonCodec {
     fun decode(o: JSONObject): AppData = AppData(
         accounts = o.optJSONArray("accounts")?.objs()?.map { Account(it.optString("id"), it.optString("name"),
             it.optString("type", "cash"), it.optString("icon", "payments"), it.optString("colorHex", "#2E7D32"),
-            it.optLong("openingBalanceCents"), it.optBoolean("archived"), it.optInt("sortOrder")) } ?: emptyList(),
+            it.optLong("openingBalanceCents"), it.optBoolean("archived"), it.optInt("sortOrder"),
+            currency = it.optString("currency"), provider = it.optString("provider")) } ?: emptyList(),
         categories = o.optJSONArray("categories")?.objs()?.map { Category(it.optString("id"), it.optString("nameEn"),
             it.optString("nameAr"), it.optString("type", TxType.EXPENSE), it.optString("icon", "label"),
             it.optString("colorHex", "#607D8B"), it.optBoolean("custom"), it.optBoolean("archived"),
@@ -494,7 +527,8 @@ object JsonCodec {
             it.optString("accountId", "acc_cash"), it.strOrNull("toAccountId"), it.optString("note"),
             it.optString("merchant"), it.optLong("dateEpochDay", LocalDate.now().toEpochDay()),
             it.optLong("createdAt"), it.optLong("updatedAt"), it.optBoolean("deleted"),
-            it.optString("source", "manual"), it.strOrNull("recurringId"), it.strOrNull("linkId")) } ?: emptyList(),
+            it.optString("source", "manual"), it.strOrNull("recurringId"), it.strOrNull("linkId"),
+            toAmountCents = it.longOrNull("toAmountCents"), baseCents = it.longOrNull("baseCents")) } ?: emptyList(),
         budgets = o.optJSONArray("budgets")?.objs()?.map { Budget(it.optString("id"), it.strOrNull("categoryId"),
             it.optLong("amountCents")) } ?: emptyList(),
         recurring = o.optJSONArray("recurring")?.objs()?.map { Recurring(it.optString("id"),
@@ -513,7 +547,14 @@ object JsonCodec {
         settings = o.optJSONObject("settings")?.let { Settings(it.optString("currency", "EGP"),
             it.optString("theme", "system"), it.optString("language", "system"),
             it.optBoolean("onboarded"), it.optBoolean("sampleData"),
-            it.optBoolean("notifyDue", true)) } ?: Settings(),
+            it.optBoolean("notifyDue", true),
+            rates = it.optJSONObject("rates")?.let { r ->
+                r.keys().asSequence().mapNotNull { k ->
+                    r.optDouble(k, Double.NaN).takeIf { v -> v.isFinite() && v > 0 }?.let { v -> k to v }
+                }.toMap()
+            } ?: emptyMap(),
+            ratesUpdatedAt = it.optLong("ratesUpdatedAt"),
+            ratesSource = it.optString("ratesSource")) } ?: Settings(),
         people = o.optJSONArray("people")?.objs()?.map { Person(it.optString("id"), it.optString("name"),
             it.optString("phone"), it.optString("note"), it.optLong("createdAt")) } ?: emptyList(),
         loans = o.optJSONArray("loans")?.objs()?.map { Loan(it.optString("id"), it.optString("personId"),

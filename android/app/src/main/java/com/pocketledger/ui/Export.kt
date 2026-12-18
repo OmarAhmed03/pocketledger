@@ -66,9 +66,10 @@ private fun csvField(value: String): String =
 
 /**
  * All live transactions, oldest first.
- * Columns: date,type,amount,currency,category,account,note,merchant
- * Amount is in major units with two decimals, signed (income positive,
- * expense/transfer negative) so a spreadsheet SUM nets correctly.
+ * Columns: date,type,amount,currency,category,account,note,merchant,amount_main
+ * Amount is in major units of the account's currency with two decimals,
+ * signed (income and gains positive, the rest negative); amount_main is the
+ * same in the main currency, so a spreadsheet SUM of it nets correctly.
  */
 fun exportCsv(context: Context, data: AppData, lang: String): Intent {
     val currency = data.settings.currency
@@ -76,10 +77,14 @@ fun exportCsv(context: Context, data: AppData, lang: String): Intent {
         .sortedWith(compareBy({ it.dateEpochDay }, { it.createdAt }))
     val sb = StringBuilder()
     sb.append('\uFEFF') // BOM so Excel opens Arabic text as UTF-8
-    sb.append("date,type,amount,currency,category,account,note,merchant\n")
+    sb.append("date,type,amount,currency,category,account,note,merchant,amount_main\n")
     for (tx in rows) {
-        val signedCents = if (tx.type == TxType.INCOME) tx.amountCents else -tx.amountCents
+        val positive = tx.type == TxType.INCOME || tx.type == TxType.GAIN
+        val signedCents = if (positive) tx.amountCents else -tx.amountCents
         val amount = String.format(Locale.US, "%.2f", signedCents / 100.0)
+        val signedMain = if (positive) tx.reportCents else -tx.reportCents
+        val amountMain = String.format(Locale.US, "%.2f", signedMain / 100.0)
+        val txCurrency = data.account(tx.accountId)?.currencyOr(currency) ?: currency
         val category = if (tx.type == TxType.TRANSFER) S.t("transfer", lang)
             else data.category(tx.categoryId)?.name(lang) ?: ""
         val account = if (tx.type == TxType.TRANSFER)
@@ -87,8 +92,8 @@ fun exportCsv(context: Context, data: AppData, lang: String): Intent {
         else data.account(tx.accountId)?.name ?: ""
         sb.append(
             listOf(
-                tx.date.toString(), tx.type, amount, currency,
-                category, account, tx.note, tx.merchant,
+                tx.date.toString(), tx.type, amount, txCurrency,
+                category, account, tx.note, tx.merchant, amountMain,
             ).joinToString(",") { csvField(it) }
         ).append('\n')
     }
@@ -198,7 +203,7 @@ fun exportPdfReport(context: Context, data: AppData, lang: String): Intent {
                             date = tx.date.format(dateFmt),
                             label = label,
                             category = data.category(tx.categoryId)?.name(lang) ?: "",
-                            amount = fmtMoney(tx.amountCents, currency, lang),
+                            amount = fmtMoney(tx.reportCents, currency, lang),
                         )
                     ) break
                 }

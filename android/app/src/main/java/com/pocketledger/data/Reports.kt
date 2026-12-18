@@ -37,6 +37,7 @@ object Reports {
     fun inPeriod(txs: List<Transaction>, p: Period) =
         txs.filter { !it.deleted && p.contains(it.date) }
 
+    /** Balance in the account's own currency. */
     fun accountBalance(data: AppData, accountId: String): Long {
         val acc = data.account(accountId) ?: return 0
         var bal = acc.openingBalanceCents
@@ -45,7 +46,10 @@ object Reports {
                 tx.type == TxType.INCOME && tx.accountId == accountId -> bal += tx.amountCents
                 tx.type == TxType.EXPENSE && tx.accountId == accountId -> bal -= tx.amountCents
                 tx.type == TxType.TRANSFER && tx.accountId == accountId -> bal -= tx.amountCents
-                tx.type == TxType.TRANSFER && tx.toAccountId == accountId -> bal += tx.amountCents
+                tx.type == TxType.TRANSFER && tx.toAccountId == accountId -> bal += tx.toAmountCents ?: tx.amountCents
+                // Market value updates of an investment.
+                tx.type == TxType.GAIN && tx.accountId == accountId -> bal += tx.amountCents
+                tx.type == TxType.LOSS && tx.accountId == accountId -> bal -= tx.amountCents
                 // Loan movements move real money but are not income/expense.
                 (tx.type == TxType.LOAN_OUT || tx.type == TxType.REPAY_OUT) && tx.accountId == accountId -> bal -= tx.amountCents
                 (tx.type == TxType.LOAN_IN || tx.type == TxType.REPAY_IN) && tx.accountId == accountId -> bal += tx.amountCents
@@ -54,13 +58,24 @@ object Reports {
         return bal
     }
 
+    /** An account's balance in the main currency; null while its currency has no rate. */
+    fun accountBalanceInMain(data: AppData, account: Account): Long? =
+        Fx.toMain(accountBalance(data, account.id), account.currencyOr(data.settings.currency), data.settings)
+
+    /** Everything the user has, in the main currency. Accounts with no known rate are left out. */
     fun totalBalance(data: AppData): Long =
-        data.accounts.filter { !it.archived }.sumOf { accountBalance(data, it.id) }
+        data.accounts.filter { !it.archived }.sumOf { accountBalanceInMain(data, it) ?: 0L }
+
+    /** Currencies held in active accounts with money in them but no exchange rate yet. */
+    fun missingRates(data: AppData): Set<String> =
+        data.accounts.filter { !it.archived && accountBalanceInMain(data, it) == null &&
+            accountBalance(data, it.id) != 0L }
+            .map { Fx.code(it.currencyOr(data.settings.currency)) }.toSet()
 
     fun summary(txs: List<Transaction>, p: Period): Summary {
         val list = inPeriod(txs, p)
-        val income = list.filter { it.type == TxType.INCOME }.sumOf { it.amountCents }
-        val expense = list.filter { it.type == TxType.EXPENSE }.sumOf { it.amountCents }
+        val income = list.filter { it.type == TxType.INCOME }.sumOf { it.reportCents }
+        val expense = list.filter { it.type == TxType.EXPENSE }.sumOf { it.reportCents }
         val spendDays = list.filter { it.type == TxType.EXPENSE }.map { it.dateEpochDay }.toSet()
         val elapsedDays = minOf(p.days, maxOf(1, LocalDate.now().toEpochDay() - p.start.toEpochDay() + 1))
         return Summary(
@@ -75,10 +90,10 @@ object Reports {
 
     fun byCategory(txs: List<Transaction>, p: Period, type: String = TxType.EXPENSE): List<CategorySlice> {
         val list = inPeriod(txs, p).filter { it.type == type }
-        val total = list.sumOf { it.amountCents }.coerceAtLeast(1)
+        val total = list.sumOf { it.reportCents }.coerceAtLeast(1)
         return list.groupBy { it.categoryId }
-            .map { (cat, items) -> CategorySlice(cat, items.sumOf { it.amountCents },
-                items.sumOf { it.amountCents }.toDouble() / total, items.size) }
+            .map { (cat, items) -> CategorySlice(cat, items.sumOf { it.reportCents },
+                items.sumOf { it.reportCents }.toDouble() / total, items.size) }
             .sortedByDescending { it.amountCents }
     }
 
@@ -91,7 +106,7 @@ object Reports {
 
     fun dailySeries(txs: List<Transaction>, p: Period): List<DayPoint> {
         val byDay = inPeriod(txs, p).filter { it.type == TxType.EXPENSE }
-            .groupBy { it.dateEpochDay }.mapValues { (_, v) -> v.sumOf { it.amountCents } }
+            .groupBy { it.dateEpochDay }.mapValues { (_, v) -> v.sumOf { it.reportCents } }
         var cum = 0L
         return (0 until p.days).map { i ->
             val d = p.start.plusDays(i)
@@ -103,7 +118,7 @@ object Reports {
 
     fun topExpenses(txs: List<Transaction>, p: Period, limit: Int = 10): List<Transaction> =
         inPeriod(txs, p).filter { it.type == TxType.EXPENSE }
-            .sortedByDescending { it.amountCents }.take(limit)
+            .sortedByDescending { it.reportCents }.take(limit)
 
     fun topMerchants(txs: List<Transaction>, p: Period, limit: Int = 10): List<MerchantTotal> =
         inPeriod(txs, p).filter { it.type == TxType.EXPENSE }
@@ -111,7 +126,7 @@ object Reports {
             .filterKeys { it.isNotBlank() }
             .map { (name, items) -> MerchantTotal(
                 items.first().merchant.ifBlank { items.first().note },
-                items.sumOf { it.amountCents }, items.size) }
+                items.sumOf { it.reportCents }, items.size) }
             .sortedByDescending { it.amountCents }.take(limit)
 
     /** Run-rate forecast of total expense for the month containing [today]. */
@@ -126,8 +141,8 @@ object Reports {
         val p = Period.month(ym)
         val expenses = inPeriod(data.transactions, p).filter { it.type == TxType.EXPENSE }
         return data.budgets.map { b ->
-            val spent = if (b.categoryId == null) expenses.sumOf { it.amountCents }
-            else expenses.filter { it.categoryId == b.categoryId }.sumOf { it.amountCents }
+            val spent = if (b.categoryId == null) expenses.sumOf { it.reportCents }
+            else expenses.filter { it.categoryId == b.categoryId }.sumOf { it.reportCents }
             BudgetStatus(b, spent, if (b.amountCents > 0) spent.toDouble() / b.amountCents else 0.0,
                 spent > b.amountCents)
         }.sortedByDescending { it.fraction }
@@ -141,12 +156,12 @@ object Reports {
             .filter { (_, items) ->
                 val months = items.map { YearMonth.from(it.date) }.toSet()
                 if (months.size < 2 || items.size < 2) return@filter false
-                val amounts = items.map { it.amountCents }
+                val amounts = items.map { it.reportCents }
                 val avg = amounts.average()
                 amounts.all { abs(it - avg) <= avg * 0.25 }
             }
             .map { (_, items) -> MerchantTotal(items.first().merchant.ifBlank { items.first().note },
-                items.map { it.amountCents }.average().roundToLong(), items.size) }
+                items.map { it.reportCents }.average().roundToLong(), items.size) }
             .sortedByDescending { it.amountCents }
 
     fun insights(data: AppData, today: LocalDate = LocalDate.now()): List<Insight> {
@@ -172,15 +187,15 @@ object Reports {
         }
         // Unusual expense: > 3x median expense this month and top item
         val expenses = inPeriod(data.transactions, cur).filter { it.type == TxType.EXPENSE }
-            .sortedBy { it.amountCents }
+            .sortedBy { it.reportCents }
         if (expenses.size >= 5) {
-            val median = expenses[expenses.size / 2].amountCents
+            val median = expenses[expenses.size / 2].reportCents
             val biggest = expenses.last()
-            if (median > 0 && biggest.amountCents > median * 3) {
+            if (median > 0 && biggest.reportCents > median * 3) {
                 out += Insight("unusual", "Unusually large expense", "مصروف كبير غير معتاد",
                     "${biggest.note.ifBlank { biggest.merchant }} is well above your typical purchase this month.",
                     "${biggest.note.ifBlank { biggest.merchant }} أكبر بكتير من مشترياتك المعتادة الشهر ده.",
-                    biggest.amountCents)
+                    biggest.reportCents)
             }
         }
         // Savings rate

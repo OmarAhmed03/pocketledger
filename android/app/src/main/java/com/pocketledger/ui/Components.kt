@@ -57,13 +57,16 @@ fun iconFor(key: String): ImageVector = when (key) {
     "savings" -> Icons.Filled.Savings
     "swap_horiz" -> Icons.Filled.SwapHoriz
     "handshake" -> Icons.Filled.Handshake
+    "phone_android" -> Icons.Filled.PhoneAndroid
+    "show_chart" -> Icons.Filled.ShowChart
+    "currency_exchange" -> Icons.Filled.CurrencyExchange
     else -> Icons.Filled.Label
 }
 
 val iconChoices = listOf("label", "restaurant", "shopping_cart", "directions_car", "home", "receipt_long",
     "medical_services", "shopping_bag", "movie", "school", "flight", "checkroom", "fitness_center",
     "pets", "redeem", "work", "subscriptions", "savings", "payments", "credit_card", "account_balance",
-    "wallet", "star", "trending_up")
+    "wallet", "star", "trending_up", "phone_android", "show_chart", "currency_exchange")
 val colorChoices = listOf("#276749", "#2B6CB0", "#553C9A", "#C05621", "#B83280", "#2C7A7B",
     "#B7791F", "#C53030", "#4A5568", "#3C4A8A", "#795548", "#4C7A34")
 
@@ -136,16 +139,23 @@ fun TxRow(tx: Transaction, data: AppData, lang: String, onClick: () -> Unit, mod
     val cat = data.category(tx.categoryId)
     val acc = data.account(tx.accountId)
     val isTransfer = tx.type == TxType.TRANSFER
+    val isValue = tx.type in TxType.valueTypes
+    val main = data.settings.currency
+    val currency = acc?.currencyOr(main) ?: main
     val title = when {
         isTransfer -> S.t("transfer", lang)
+        isValue -> if (lang == "ar") "تحديث القيمة" else "Value update"
         tx.merchant.isNotBlank() -> tx.merchant
         tx.note.isNotBlank() -> tx.note
         else -> cat?.name(lang) ?: ""
     }
     val subtitle = listOfNotNull(
         if (isTransfer) "${acc?.name ?: ""} → ${data.account(tx.toAccountId)?.name ?: ""}"
+        else if (isValue) acc?.name
         else cat?.name(lang),
-        if (!isTransfer) acc?.name else null,
+        if (!isTransfer && !isValue) acc?.name else null,
+        // A transfer between currencies: what arrived on the other side.
+        tx.toAmountCents?.let { fmtMoney(it, data.account(tx.toAccountId)?.currencyOr(main) ?: main, lang) },
         if (tx.note.isNotBlank() && tx.merchant.isNotBlank()) tx.note else null,
     ).joinToString(" · ")
     Row(modifier.fillMaxWidth().clickable(onClick = onClick)
@@ -153,6 +163,8 @@ fun TxRow(tx: Transaction, data: AppData, lang: String, onClick: () -> Unit, mod
         .semantics { contentDescription = "$title $subtitle" },
         verticalAlignment = Alignment.CenterVertically) {
         if (isTransfer) IconAvatar("swap_horiz", "#4A5568")
+        else if (isValue) IconAvatar(if (tx.type == TxType.GAIN) "trending_up" else "show_chart",
+            if (tx.type == TxType.GAIN) "#2F855A" else "#C53030")
         else IconAvatar(cat?.icon ?: "label", cat?.colorHex ?: "#5A6C7D", contentDescription = cat?.name(lang))
         Spacer(Modifier.width(Tokens.spaceM))
         Column(Modifier.weight(1f)) {
@@ -162,9 +174,10 @@ fun TxRow(tx: Transaction, data: AppData, lang: String, onClick: () -> Unit, mod
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(Tokens.spaceS))
-        val moneyIn = tx.type == TxType.INCOME || tx.type == TxType.LOAN_IN || tx.type == TxType.REPAY_IN
+        val moneyIn = tx.type == TxType.INCOME || tx.type == TxType.LOAN_IN || tx.type == TxType.REPAY_IN ||
+            tx.type == TxType.GAIN
         val signed = if (moneyIn) tx.amountCents else -tx.amountCents
-        MoneyText(if (isTransfer) tx.amountCents else signed, data.settings.currency, lang,
+        MoneyText(if (isTransfer) tx.amountCents else signed, currency, lang,
             color = if (moneyIn) incomeColor() else MaterialTheme.colorScheme.onSurface,
             showSign = moneyIn)
     }

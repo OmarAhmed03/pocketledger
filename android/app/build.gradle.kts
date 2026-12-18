@@ -13,8 +13,8 @@ android {
         applicationId = "com.pocketledger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -54,10 +54,15 @@ android {
         disable += "RememberReturnType"
     }
     testOptions { unitTests.all {
-        it.maxHeapSize = "512m"
-        // Paparazzi screenshot tests run via recordPaparazziDebug/verifyPaparazziDebug,
-        // not the unit-test task (no recorded snapshots are committed).
-        it.exclude("**/ScreenshotTest*")
+        // Paparazzi screenshot tests share the unit-test task, but no recorded
+        // snapshots are committed, so they only run when asked for:
+        //   gradle :app:recordPaparazziDebug -Pscreenshots
+        if (project.hasProperty("screenshots")) {
+            it.maxHeapSize = "2g"
+        } else {
+            it.maxHeapSize = "512m"
+            it.exclude("**/ScreenshotTest*")
+        }
     } }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }

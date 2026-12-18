@@ -65,6 +65,8 @@ object S {
         "saved_tx" to "Saved", "deleted_tx" to "Deleted", "updated_tx" to "Updated",
         "enter_amount" to "Enter an amount", "pick_category" to "Pick a category",
         "same_account" to "Choose two different accounts",
+        "need_rate" to "Set the exchange rate first",
+        "need_received" to "Enter how much arrived",
         "permission_needed" to "Permission needed", "open_settings" to "Open settings",
         "mic_denied" to "Microphone access was denied. You can type instead, or allow it in Settings.",
         "camera_denied" to "Camera access was denied. You can pick a photo from the gallery instead.",
@@ -86,6 +88,14 @@ object S {
         "share" to "Share", "import_done" to "Backup imported", "import_failed" to "That file is not a PocketLedger backup.",
         "export_done" to "Ready to share", "learned" to "Learned from you",
         "make_recurring" to "Repeat this", "every" to "Every",
+        "repeat_today" to "Repeat today", "added_again" to "Added again for today",
+        "from_history" to "From your history", "usuals" to "Your usuals",
+        "usuals_hint" to "Tap to add instantly · hold to edit first",
+        "good_morning" to "Good morning", "good_afternoon" to "Good afternoon",
+        "good_evening" to "Good evening", "spent_today" to "Today",
+        "last_month" to "Last month", "quick_entry_hint" to "coffee 85 and taxi 120",
+        "quick_entry_label" to "What did you spend?", "added_usual" to "Added",
+        "safe_per_day" to "a day for the rest of the month",
     )
     private val ar = mapOf(
         "app_name" to "PocketLedger",
@@ -150,6 +160,8 @@ object S {
         "saved_tx" to "اتحفظ", "deleted_tx" to "اتحذف", "updated_tx" to "اتعدّل",
         "enter_amount" to "دخّل مبلغ", "pick_category" to "اختار فئة",
         "same_account" to "اختار حسابين مختلفين",
+        "need_rate" to "حدد سعر الصرف الأول",
+        "need_received" to "اكتب المبلغ اللي وصل",
         "permission_needed" to "محتاج إذن", "open_settings" to "افتح الإعدادات",
         "mic_denied" to "إذن الميكروفون اترفض. ممكن تكتب بدل كده، أو تفعّله من الإعدادات.",
         "camera_denied" to "إذن الكاميرا اترفض. ممكن تختار صورة من المعرض بدل كده.",
@@ -171,6 +183,14 @@ object S {
         "share" to "مشاركة", "import_done" to "تم استيراد النسخة الاحتياطية", "import_failed" to "الملف ده مش نسخة PocketLedger احتياطية.",
         "export_done" to "جاهز للمشاركة", "learned" to "اتعلم منك",
         "make_recurring" to "كرر ده", "every" to "كل",
+        "repeat_today" to "كررها النهاردة", "added_again" to "اتضافت تاني للنهاردة",
+        "from_history" to "من اللي سجلته قبل كده", "usuals" to "المعتاد بتاعك",
+        "usuals_hint" to "دوسة تضيفها على طول · ضغطة طويلة تعدّلها الأول",
+        "good_morning" to "صباح الخير", "good_afternoon" to "نهارك سعيد",
+        "good_evening" to "مساء الخير", "spent_today" to "النهاردة",
+        "last_month" to "الشهر اللي فات", "quick_entry_hint" to "قهوة 85 و تاكسي 120",
+        "quick_entry_label" to "صرفت إيه؟", "added_usual" to "اتضافت",
+        "safe_per_day" to "في اليوم لباقي الشهر",
     )
     fun t(key: String, lang: String): String =
         (if (lang == "ar") ar[key] else null) ?: en[key] ?: key

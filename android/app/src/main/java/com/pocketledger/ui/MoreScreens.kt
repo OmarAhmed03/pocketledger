@@ -134,14 +134,17 @@ import com.pocketledger.data.AppData
 import com.pocketledger.data.Category
 import com.pocketledger.data.Categorizer
 import com.pocketledger.data.Debt
+import com.pocketledger.data.Fx
 import com.pocketledger.data.Goal
 import com.pocketledger.data.ParsedSms
+import com.pocketledger.data.Providers
 import com.pocketledger.data.Recurring
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Reports
 import com.pocketledger.data.SmsParser
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
+import com.pocketledger.data.Usage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -175,14 +178,6 @@ private fun centsToInput(cents: Long): String = when {
     else -> String.format(Locale.US, "%.2f", cents / 100.0)
 }
 
-private fun accountTypeLabel(type: String, lang: String): String = when (type) {
-    "cash" -> tr(lang, "Cash", "كاش")
-    "bank" -> tr(lang, "Bank account", "حساب بنكي")
-    "card" -> tr(lang, "Card", "كارت")
-    "wallet" -> tr(lang, "Mobile wallet", "محفظة موبايل")
-    "savings" -> tr(lang, "Savings", "توفير")
-    else -> tr(lang, "Other", "أخرى")
-}
 
 private fun frequencyLabel(freq: String, lang: String): String = when (freq) {
     "daily" -> S.t("daily", lang)
@@ -683,14 +678,19 @@ private fun MoreHub(repo: Repository, lang: String, go: (MoreDest) -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
+internal fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
     val data by repo.data.collectAsState()
     val currency = data.settings.currency
     var showDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Account?>(null) }
+    var valueFor by remember { mutableStateOf<Account?>(null) }
+    var showRates by remember { mutableStateOf(false) }
     val sorted = data.accounts.sortedWith(compareBy<Account> { it.sortOrder }.thenBy { it.name })
-    val active = sorted.filter { !it.archived }
+    // Busiest accounts first: the list follows how the user actually uses them.
+    val active = remember(data) { Usage.rankedAccounts(data) }
     val archived = sorted.filter { it.archived }
+    val missingProviders = remember(data) { Providers.missing(data) }
+    val foreign = remember(data) { Fx.foreignCurrencies(data) }
 
     Column(Modifier.fillMaxSize()) {
         SubHeader(S.t("accounts", lang), lang, onBack, Icons.Filled.Add, S.t("new_account", lang)) {
@@ -717,6 +717,24 @@ private fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (foreign.isNotEmpty()) {
+                        Spacer(Modifier.height(Tokens.spaceS))
+                        HeroRateLine(data, lang, MaterialTheme.colorScheme.primary) { showRates = true }
+                    }
+                }
+            }
+            if (missingProviders.isNotEmpty()) item {
+                AppCard(Modifier.fillMaxWidth()) {
+                    Text(tr(lang, "Add your banks and apps", "ضيف بنوكك وتطبيقاتك"),
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        tr(lang, "One tap each. Kast and Bybit are tracked in USD.",
+                            "دوسة واحدة لكل واحد. كاست وبايبت بيتسجلوا بالدولار."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(Tokens.spaceS))
+                    ProviderChips(missingProviders, lang) { p -> repo.addProviderAccount(p.key, lang) }
                 }
             }
             if (active.isEmpty()) item {
@@ -725,10 +743,21 @@ private fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                     S.t("accounts_empty", lang), S.t("new_account", lang),
                 ) { editing = null; showDialog = true }
             } else item {
-                AppCard(Modifier.fillMaxWidth()) {
-                    active.forEachIndexed { i, acc ->
-                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        AccountRow(acc, data, lang) { editing = acc; showDialog = true }
+                Surface(
+                    shape = RoundedCornerShape(Tokens.radiusL),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(vertical = Tokens.spaceXs)) {
+                        active.forEachIndexed { i, acc ->
+                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            AccountLine(
+                                acc, data, lang,
+                                onUpdateValue = if (acc.isInvestment) ({ valueFor = acc }) else null,
+                                onClick = { editing = acc; showDialog = true },
+                            )
+                        }
                     }
                 }
             }
@@ -764,6 +793,8 @@ private fun AccountsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
             onSave = { repo.upsertAccount(it); showDialog = false },
         )
     }
+    valueFor?.let { acc -> ValueDialog(repo, data, acc, lang) { valueFor = null } }
+    if (showRates) RateDialog(repo, data, lang) { showRates = false }
 }
 
 @Composable
@@ -788,7 +819,7 @@ private fun AccountRow(acc: Account, data: AppData, lang: String, onClick: () ->
             )
         }
         MoneyText(
-            balance, data.settings.currency, lang,
+            balance, acc.currencyOr(data.settings.currency), lang,
             color = if (balance < 0) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurface,
         )
@@ -808,6 +839,8 @@ private fun AccountDialog(
     var color by remember { mutableStateOf(existing?.colorHex ?: "#276749") }
     var opening by remember { mutableStateOf(centsToInput(existing?.openingBalanceCents ?: 0)) }
     var archived by remember { mutableStateOf(existing?.archived ?: false) }
+    var accCurrency by remember { mutableStateOf(existing?.currencyOr(currency) ?: currency) }
+    var provider by remember { mutableStateOf(existing?.provider ?: "") }
     val openingCents = if (opening.isBlank()) 0L else parseAmountCents(opening)
     val valid = name.isNotBlank() && openingCents != null
 
@@ -820,20 +853,37 @@ private fun AccountDialog(
                 (existing ?: Account(name = name.trim())).copy(
                     name = name.trim(), type = type, icon = icon, colorHex = color,
                     openingBalanceCents = openingCents ?: 0, archived = archived,
+                    // The main currency is stored blank so it follows the app setting.
+                    currency = if (Fx.code(accCurrency) == Fx.code(currency)) "" else Fx.code(accCurrency),
+                    provider = provider,
                 )
             )
         },
     ) {
+        if (existing == null) {
+            Text(tr(lang, "Start from", "ابدأ من"), style = MaterialTheme.typography.labelLarge)
+            ProviderChips(Providers.all, lang) { p ->
+                name = p.name(lang); type = p.type; icon = p.icon; color = p.colorHex
+                accCurrency = p.currency.ifBlank { currency }; provider = p.key
+            }
+        }
         PlainField(name, { name = it }, S.t("account_name", lang),
             hint = tr(lang, "e.g. CIB current", "مثال: حساب البنك"))
         DropdownField(
             tr(lang, "Type", "النوع"),
-            listOf("cash", "bank", "card", "wallet", "savings", "other")
+            listOf("cash", "bank", "card", "wallet", "savings", "investment", "crypto", "other")
                 .map { it to accountTypeLabel(it, lang) },
             type, { type = it },
         )
+        DropdownField(
+            tr(lang, "Currency", "العملة"),
+            (listOf(currency) + Fx.supported).distinct().map {
+                it to if (it == currency) tr(lang, "$it (main)", "$it (الأساسية)") else it
+            },
+            Fx.code(accCurrency), { accCurrency = it },
+        )
         AmountField(
-            opening, { opening = it }, S.t("opening_balance", lang), currency,
+            opening, { opening = it }, S.t("opening_balance", lang), accCurrency,
             isError = opening.isNotBlank() && openingCents == null,
             supporting = tr(lang,
                 "What was in this account before you started tracking. Can be negative for a card.",
@@ -1672,7 +1722,7 @@ private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.4"
+        }.getOrNull() ?: "0.2.0"
     }
 
     Column(Modifier.fillMaxSize()) {

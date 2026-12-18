@@ -25,7 +25,8 @@ enum class AiProvider(val label: String) { GEMINI("Gemini"), GROQ("Groq") }
 
 enum class AiKind {
     EXPENSE, INCOME, TRANSFER, LEND, BORROW, REPAYMENT,
-    INSTALLMENT_PLAN, INSTALLMENT_PAYMENT
+    INSTALLMENT_PLAN, INSTALLMENT_PAYMENT,
+    VALUE_UPDATE, // the current total value of an investment/crypto account
 }
 
 data class AiAction(
@@ -50,6 +51,8 @@ data class AiAction(
     val count: Int = 0,
     val startEpochDay: Long = LocalDate.now().toEpochDay(),
     val warnings: List<String> = emptyList(),
+    // Transfer between currencies: what arrived, in the destination's currency.
+    val toAmountCents: Long? = null,
 )
 
 data class AiContext(
@@ -63,7 +66,12 @@ data class AiContext(
 ) {
     companion object {
         fun from(data: AppData, defaultAccountId: String): AiContext = AiContext(
-            accounts = data.accounts.filter { !it.archived },
+            // Known apps the user has not added yet are offered as "new:<key>"
+            // ids, so "paid with Telda" can create the Telda account on save.
+            accounts = data.accounts.filter { !it.archived } + Providers.missing(data).map { p ->
+                Account(id = Providers.newRef(p.key), name = "${p.nameEn} (not added yet)", type = p.type,
+                    currency = p.currency, provider = p.key)
+            },
             categories = data.categories.filter { !it.archived },
             people = data.people,
             plans = data.installmentPlans.filter { !InstallmentMath.isComplete(it) },
@@ -135,7 +143,11 @@ object CloudAi {
     }
 
     fun buildPrompt(sentence: String, ctx: AiContext): String {
-        val accounts = ctx.accounts.joinToString(", ") { "\"${it.id}\"=${it.name}" }
+        val accounts = ctx.accounts.joinToString(", ") { a ->
+            val cur = a.currencyOr(ctx.currency)
+            "\"${a.id}\"=${a.name}" + (if (cur != ctx.currency) " [$cur]" else "") +
+                (if (a.isInvestment) " (investment)" else "")
+        }
         val expCats = ctx.categories.filter { it.type == TxType.EXPENSE }
             .joinToString(", ") { "\"${it.id}\"=${it.nameEn}/${it.nameAr}" }
         val incCats = ctx.categories.filter { it.type == TxType.INCOME }
@@ -154,12 +166,13 @@ People (id=name): $people
 Open installment plans (id=title): $plans
 
 Reply with ONLY a JSON object, no markdown, in exactly this shape:
-{"actions":[{"kind":"expense|income|transfer|lend|borrow|repayment|installment_plan|installment_payment","amount":123.45,"category_id":"cat_food","account_id":"acc_cash","to_account_id":null,"person_id":null,"person_name":"","new_person":false,"note":"short note in the sentence's language","date":"${ctx.today}","due_date":null,"confidence":0.9,"plan_title":"","plan_id":null,"total":0,"down_payment":0,"installment_amount":0,"count":0,"start_date":null}]}
+{"actions":[{"kind":"expense|income|transfer|lend|borrow|repayment|installment_plan|installment_payment|value_update","amount":123.45,"category_id":"cat_food","account_id":"acc_cash","to_account_id":null,"to_amount":null,"person_id":null,"person_name":"","new_person":false,"note":"short note in the sentence's language","date":"${ctx.today}","due_date":null,"confidence":0.9,"plan_title":"","plan_id":null,"total":0,"down_payment":0,"installment_amount":0,"count":0,"start_date":null}]}
 
 Rules:
 - One action per money item; split multi-item sentences ("coffee 85 and taxi 120" = two expenses).
-- amount is in ${ctx.currency} major units as a plain number. Understand Arabic-Indic digits (٣٠٠), ألف/k = x1000, and spelled-out numbers.
-- kind meanings: expense/income = spending/earning; transfer = moving money between my accounts (set account_id=from, to_account_id=to); lend = I gave someone money they must repay; borrow = someone lent me money; repayment = a loan being paid back (either direction; set person); installment_plan = buying something in installments (set plan_title,total,down_payment,installment_amount,count,start_date=first installment due date; amount=total); installment_payment = paying one installment of an existing plan (set plan_id if it matches, else plan_title; amount=amount paid).
+- amount is a plain number in major units of the account's currency (${ctx.currency} unless the account shows another one in [brackets]; for a transfer, the from account). Understand Arabic-Indic digits (٣٠٠), ألف/k = x1000, and spelled-out numbers. to_amount: only for a transfer between accounts with different currencies when the received amount is stated, else null.
+- kind meanings: expense/income = spending/earning; transfer = moving money between my accounts (set account_id=from, to_account_id=to); lend = I gave someone money they must repay; borrow = someone lent me money; repayment = a loan being paid back (either direction; set person); installment_plan = buying something in installments (set plan_title,total,down_payment,installment_amount,count,start_date=first installment due date; amount=total); installment_payment = paying one installment of an existing plan (set plan_id if it matches, else plan_title; amount=amount paid); value_update = the user states what an (investment) account is worth now, e.g. "Thndr is 52000 now" (set account_id; amount=the new total value).
+- Accounts: match bank/app names (NBE/الأهلي, Telda/تلدا, Vodafone Cash/محفظة, Thndr/ثاندر, Kast/كاست, Bybit/بايبت, cash/كاش) to the ids above; an id like "new:telda" means that account is created when saved.
 - Use ONLY the ids listed above. If account is not mentioned use "${ctx.defaultAccountId}". If category is unclear use "cat_other" (expense) or "cat_other_income" (income).
 - person_id only if the person matches the People list; otherwise person_id=null, person_name=the name as written, new_person=true.
 - date: resolve relative dates (امبارح=yesterday, بكرة=tomorrow, weekday names = most recent past occurrence unless clearly future). Default today. due_date only for lend/borrow when a repayment date is stated.
@@ -402,6 +415,7 @@ object AiSchema {
             "repayment" -> AiKind.REPAYMENT
             "installment_plan" -> AiKind.INSTALLMENT_PLAN
             "installment_payment" -> AiKind.INSTALLMENT_PAYMENT
+            "value_update" -> AiKind.VALUE_UPDATE
             else -> { warnings += "unknown kind \"${obj.optString("kind")}\", skipped"; return null }
         }
 
@@ -447,7 +461,11 @@ object AiSchema {
                 }
                 categoryId = if (wantType == TxType.INCOME) "cat_other_income" else "cat_other"
             }
-        } else categoryId = "cat_loan"
+        } else categoryId = when (kind) {
+            AiKind.VALUE_UPDATE -> "cat_market"
+            AiKind.TRANSFER -> "cat_other"
+            else -> "cat_loan"
+        }
 
         // Person (lend/borrow/repayment)
         var personId: String? = obj.optString("person_id").trim()
@@ -541,6 +559,7 @@ object AiSchema {
             count = count,
             startEpochDay = start,
             warnings = local,
+            toAmountCents = if (kind == AiKind.TRANSFER) moneyCents(obj, "to_amount") else null,
         )
     }
 }

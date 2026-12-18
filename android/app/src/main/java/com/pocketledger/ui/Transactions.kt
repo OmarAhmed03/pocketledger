@@ -59,11 +59,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pocketledger.data.Categorizer
 import com.pocketledger.data.Period
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -122,21 +124,25 @@ fun TransactionsScreen(
     val filtered = remember(data, query, typeFilter, accountFilter, categoryFilter, periodFilter) {
         val period = when (periodFilter) {
             "month" -> Period.month()
+            "last_month" -> Period.month(YearMonth.now().minusMonths(1))
             "week" -> Period.week()
             "year" -> Period.year()
             else -> null
         }
-        val q = query.trim().lowercase()
+        // Normalized so "قهوه" finds "قهوة", Arabic digits find Latin ones, etc.
+        val q = Categorizer.normalize(query)
+        fun matches(text: String?) = text != null && Categorizer.normalize(text).contains(q)
         live.filter { tx ->
             (typeFilter == "all" || tx.type == typeFilter) &&
                 (accountFilter == null || tx.accountId == accountFilter || tx.toAccountId == accountFilter) &&
                 (categoryFilter == null || tx.categoryId == categoryFilter) &&
                 (period == null || period.contains(tx.date)) &&
                 (q.isEmpty() ||
-                    tx.note.lowercase().contains(q) ||
-                    tx.merchant.lowercase().contains(q) ||
-                    (data.category(tx.categoryId)?.name(lang)?.lowercase()?.contains(q) == true) ||
-                    (data.account(tx.accountId)?.name?.lowercase()?.contains(q) == true) ||
+                    matches(tx.note) ||
+                    matches(tx.merchant) ||
+                    matches(data.category(tx.categoryId)?.nameEn) ||
+                    matches(data.category(tx.categoryId)?.nameAr) ||
+                    matches(data.account(tx.accountId)?.name) ||
                     fmtMoney(tx.amountCents, currency, lang).lowercase().contains(q) ||
                     (tx.amountCents / 100).toString().contains(q))
         }.sortedWith(
@@ -144,6 +150,8 @@ fun TransactionsScreen(
         )
     }
     val grouped = remember(filtered) { filtered.groupBy { it.dateEpochDay } }
+    val filteredOut = remember(filtered) { filtered.filter { it.type == TxType.EXPENSE }.sumOf { it.reportCents } }
+    val filteredIn = remember(filtered) { filtered.filter { it.type == TxType.INCOME }.sumOf { it.reportCents } }
     val filtersActive = query.isNotBlank() || typeFilter != "all" || accountFilter != null ||
         categoryFilter != null || periodFilter != "all"
 
@@ -221,6 +229,7 @@ fun TransactionsScreen(
                     Box {
                         val periodLabel = when (periodFilter) {
                             "month" -> S.t("this_month", lang)
+                            "last_month" -> S.t("last_month", lang)
                             "week" -> S.t("week", lang)
                             "year" -> S.t("year", lang)
                             else -> S.t("all", lang)
@@ -244,6 +253,7 @@ fun TransactionsScreen(
                                 "all" to S.t("all", lang),
                                 "week" to S.t("week", lang),
                                 "month" to S.t("this_month", lang),
+                                "last_month" to S.t("last_month", lang),
                                 "year" to S.t("year", lang),
                             ).forEach { (value, label) ->
                                 DropdownMenuItem(
@@ -348,12 +358,34 @@ fun TransactionsScreen(
                 Modifier.fillMaxWidth().padding(horizontal = Tokens.spaceL, vertical = Tokens.spaceS),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "${fmtNumber(filtered.size.toDouble(), lang)} ${S.t("transactions_count", lang)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${fmtNumber(filtered.size.toDouble(), lang)} ${S.t("transactions_count", lang)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // Totals for exactly what is shown: "how much on taxis last month?"
+                    if (filtered.isNotEmpty() && (filteredOut > 0 || filteredIn > 0)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (filteredOut > 0) {
+                                MoneyText(
+                                    -filteredOut, currency, lang,
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            }
+                            if (filteredOut > 0 && filteredIn > 0) {
+                                Spacer(Modifier.size(Tokens.spaceM))
+                            }
+                            if (filteredIn > 0) {
+                                MoneyText(
+                                    filteredIn, currency, lang,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = incomeColor(), showSign = true,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (filtersActive) {
                     TextButton(onClick = { clearFilters() }) {
                         Text(S.t("clear_filters", lang))
