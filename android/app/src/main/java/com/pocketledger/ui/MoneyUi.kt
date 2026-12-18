@@ -66,6 +66,7 @@ import com.pocketledger.data.Usage
 import com.pocketledger.data.Valuation
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -102,6 +103,18 @@ fun ageLabel(epochMs: Long, lang: String, now: Long = System.currentTimeMillis()
         minutes < 60 -> tr(lang, "$minutes min ago", "من $minutes دقيقة")
         minutes < 48 * 60 -> tr(lang, "${minutes / 60} h ago", "من ${minutes / 60} ساعة")
         else -> tr(lang, "${minutes / 1440} days ago", "من ${minutes / 1440} يوم")
+    }
+}
+
+/** "updated today", "updated 3 days ago", "updated 16 Dec": when an investment's value was last set. */
+fun updatedLabel(epochDay: Long, lang: String, today: Long = LocalDate.now().toEpochDay()): String {
+    val days = (today - epochDay).coerceAtLeast(0)
+    return when {
+        days == 0L -> tr(lang, "updated today", "اتحدّثت النهارده")
+        days == 1L -> tr(lang, "updated yesterday", "اتحدّثت امبارح")
+        days < 7 -> tr(lang, "updated $days days ago", "اتحدّثت من $days أيام")
+        else -> tr(lang, "updated ", "اتحدّثت ") + LocalDate.ofEpochDay(epochDay).format(
+            DateTimeFormatter.ofPattern("d MMM", if (lang == "ar") Locale("ar", "EG") else Locale.ENGLISH))
     }
 }
 
@@ -450,11 +463,13 @@ fun AccountLine(acc: Account, data: AppData, lang: String, onUpdateValue: (() ->
     val balance = Reports.accountBalance(data, acc.id)
     val inMain = Reports.accountBalanceInMain(data, acc)
     val holding = if (acc.isInvestment) Valuation.holding(data, acc.id) else null
-    val subtitle = buildList {
-        add(accountTypeLabel(acc.type, lang))
-        if (Fx.code(currency) != Fx.code(main) && inMain != null) add("≈ " + fmtMoney(inMain, main, lang))
-        holding?.lastUpdateEpochDay?.let { add(tr(lang, "value ", "القيمة ") + dateLabel(LocalDate.ofEpochDay(it), lang)) }
-    }.joinToString(" · ")
+    // Kept short so it fits one line beside the balance and the gain: whole units for the
+    // conversion, and for an investment its last value update instead of its type.
+    val approx = if (Fx.code(currency) != Fx.code(main) && inMain != null)
+        "≈ " + fmtMoney(Math.round(inMain / 100.0) * 100, main, lang) else null
+    val updated = holding?.lastUpdateEpochDay?.let { updatedLabel(it, lang) }
+    val subtitle = (if (updated != null) listOfNotNull(approx, updated)
+        else listOfNotNull(accountTypeLabel(acc.type, lang), approx)).joinToString(" · ")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
