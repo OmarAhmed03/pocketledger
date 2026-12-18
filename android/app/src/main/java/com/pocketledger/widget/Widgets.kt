@@ -13,6 +13,7 @@ import android.widget.Toast
 import com.pocketledger.MainActivity
 import com.pocketledger.R
 import com.pocketledger.data.AppData
+import com.pocketledger.data.Fx
 import com.pocketledger.data.Period
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Reports
@@ -108,6 +109,8 @@ private data class WidgetPreset(
 private fun widgetPresets(data: AppData): List<WidgetPreset> {
     val usuals = Usage.usuals(data, limit = 12)
         .filter { it.fixedAmount && it.type == TxType.EXPENSE }
+        // A USD usual needs a rate before one tap can count it in the totals.
+        .filter { Fx.rate(data.settings, Fx.accountCurrency(data, it.accountId)) != null }
         .take(3)
         .map { WidgetPreset(it.label, it.amountCents, it.categoryId, it.accountId, it.merchant.ifBlank { it.label }) }
     val plain = listOf(50L, 100L, 200L).map { WidgetPreset(null, it * 100, "cat_other", null, "") }
@@ -129,7 +132,8 @@ class QuickAddWidget : AppWidgetProvider() {
             v.setTextViewText(R.id.qTitle, S.t("quick_add", lang))
             listOf(R.id.q50, R.id.q100, R.id.q200).zip(widgetPresets(data))
                 .forEachIndexed { index, (viewId, preset) ->
-                    val money = fmtMoney(preset.amountCents, currency, lang)
+                    val money = fmtMoney(preset.amountCents,
+                        data.account(preset.accountId)?.currencyOr(currency) ?: currency, lang)
                     v.setTextViewText(viewId, if (preset.label != null) "${preset.label}\n$money" else "- $money")
                     val intent = Intent(ctx, QuickAddReceiver::class.java)
                         .setAction("com.pocketledger.QUICK_ADD")
@@ -181,8 +185,11 @@ class QuickAddReceiver : BroadcastReceiver() {
         val data = repo.data.value
         val lang = langOf(data)
         val active = data.accounts.filter { !it.archived }.map { it.id }.toSet()
+        val main = Fx.code(data.settings.currency)
+        // Plain presets are amounts in the main currency: never drop them on a USD account.
         val accountId = intent.getStringExtra("accountId")?.takeIf { it in active }
-            ?: Usage.preferredAccountId(data, TxType.EXPENSE)
+            ?: Usage.preferredAccountId(data, TxType.EXPENSE)?.takeIf { Fx.accountCurrency(data, it) == main }
+            ?: Usage.rankedAccounts(data).firstOrNull { Fx.accountCurrency(data, it.id) == main }?.id
             ?: data.accounts.firstOrNull { it.id == "acc_cash" && !it.archived }?.id
             ?: data.accounts.firstOrNull { !it.archived }?.id
             ?: "acc_cash"
@@ -199,12 +206,13 @@ class QuickAddReceiver : BroadcastReceiver() {
                 merchant = merchant,
                 note = if (merchant.isBlank()) S.t("quick_add", lang) else "",
                 source = "manual",
+                baseCents = Fx.baseCentsFor(data, accountId, cents),
             )
         )
         Toast.makeText(
             ctx,
             S.t("saved_tx", lang) + " · " + (if (merchant.isBlank()) "" else "$merchant ") +
-                "-" + fmtMoney(cents, data.settings.currency, lang),
+                "-" + fmtMoney(cents, Fx.accountCurrency(data, accountId), lang),
             Toast.LENGTH_SHORT,
         ).show()
         updateAllWidgets(ctx)

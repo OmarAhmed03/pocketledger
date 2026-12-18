@@ -10,8 +10,16 @@ merchants and dialect and learns from your corrections.
 
 ## Features
 
-- **Multiple accounts** — Cash, Bank, Card, Wallet, plus your own; transfers
-  between accounts and per-account balances.
+- **Money across apps and currencies** — one-tap accounts for NBE, Telda,
+  mobile wallets (Vodafone Cash…), Thndr, Kast and Bybit next to cash and your
+  own; each account keeps its own currency (Kast and Bybit in USD; USDT counts
+  as USD) and the total is shown in EGP using a USD rate you fetch on tap or
+  type in. Transfers between currencies record what actually arrived.
+  Investments (Thndr, Bybit) get **Update value**: type what the app shows and
+  the difference is recorded as a gain or loss, kept out of income and
+  spending. Name an account in a sentence (`moved 5000 from NBE to Telda`,
+  `دفعت ٢٠٠ أوبر بتلدا`, `سحبت ١٠٠٠ من الأهلي`, `Thndr is 52000 now`) and it is
+  used, or created if you have not added it yet.
 - **Smart categories** — ~28 presets with icons, custom categories, and a
   categorizer (English + Egyptian Arabic) that suggests as you type and learns
   from corrections.
@@ -36,10 +44,14 @@ merchants and dialect and learns from your corrections.
   income/expense reports.
 - **Installments** — down payment + generated schedule, pay per installment,
   remaining balance, overdue tracking, and commitments in the forecast.
-- **Adapts to you** — learns on-device from your own entries: your usuals as
-  one-tap shortcuts, the input mode and account you use most, most-used
-  categories first, frequent amounts, past places as you type, and a daily
-  budget allowance. Nothing extra is stored or sent anywhere.
+- **Adapts to you** — learns on-device from your own entries: your usuals and
+  regular transfers ("NBE → Telda") as one-tap shortcuts, the input mode and
+  account you use most, most-used categories and accounts first, frequent
+  amounts, past places as you type, and a daily budget allowance. Home
+  reorganizes around how you use it: accounts grouped into everyday money and
+  investments, busiest first, unused empty accounts tucked away, and the
+  accounts card moved up once your money lives in several places. Nothing
+  extra is stored or sent anywhere.
 - **Widgets** — Balance, Quick Add (with your usuals), Budget.
 - **Export/backup** — CSV and PDF reports, JSON backup export/import via the
   share sheet.
@@ -50,7 +62,9 @@ merchants and dialect and learns from your corrections.
 
 All data is stored locally on the device. There is no analytics, no ads, and
 no PocketLedger server. The internet permission is used only for the optional
-update check/download and, if you add your own Gemini/Groq API key, for AI
+update check/download, the optional "Fetch today's rate" button (one request
+for a public exchange-rate file from jsDelivr, falling back to
+currency-api.pages.dev; nothing about you is sent), and, if you add your own Gemini/Groq API key, for AI
 sentence parsing: then only the sentence you typed (or spoke) plus your
 account, category and person names are sent to that provider — never your
 ledger, balances, or history. Keys are stored encrypted on the device and are

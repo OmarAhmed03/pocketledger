@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -97,12 +98,14 @@ import com.pocketledger.data.AiParseResult
 import com.pocketledger.data.AiProvider
 import com.pocketledger.data.Categorizer
 import com.pocketledger.data.CloudAi
+import com.pocketledger.data.Fx
 import com.pocketledger.data.InstallmentMath
 import com.pocketledger.data.InstallmentPlan
 import com.pocketledger.data.Loan
 import com.pocketledger.data.LoanDirection
 import com.pocketledger.data.LoanMath
 import com.pocketledger.data.Person
+import com.pocketledger.data.Providers
 import com.pocketledger.data.Repayment
 import com.pocketledger.data.Recurring
 import com.pocketledger.data.Repository
@@ -128,7 +131,11 @@ private data class Draft(
     val source: String,
     val included: Boolean = true,
     val action: AiAction? = null,
+    val toAccountId: String? = null, // transfers; may be "new:<provider>" like accountId
 )
+
+/** Draft type for "Thndr is 52,000 now": sets an investment's value. */
+private const val DRAFT_VALUE = "value"
 
 private fun centsToText(cents: Long): String =
     if (cents % 100L == 0L) (cents / 100).toString()
@@ -188,9 +195,8 @@ fun AddEditScreen(
     val currency = data.settings.currency
     val haptics = LocalHapticFeedback.current
 
-    val accounts = remember(data) {
-        data.accounts.filter { !it.archived }.sortedBy { it.sortOrder }
-    }
+    // The accounts this user actually uses come first.
+    val accounts = remember(data) { Usage.rankedAccounts(data) }
     val defaultAccountId = accounts.firstOrNull()?.id ?: "acc_cash"
     // Start from the account this user actually uses for this kind of entry.
     val initialAccountId = remember {
@@ -233,6 +239,7 @@ fun AddEditScreen(
     var toAccountId by rememberSaveable {
         mutableStateOf(
             existing?.toAccountId
+                ?: prefill?.toAccountId?.takeIf { id -> accounts.any { it.id == id } }
                 ?: Usage.preferredTransferTarget(data, initialAccountId)
                 ?: accounts.firstOrNull { it.id != initialAccountId }?.id
                 ?: initialAccountId,
@@ -263,6 +270,24 @@ fun AddEditScreen(
     var aiParsing by remember { mutableStateOf(false) }
     var aiNotice by remember { mutableStateOf<String?>(null) }
     var openMenu by remember { mutableStateOf<String?>(null) }
+    var showRates by remember { mutableStateOf(false) }
+    // Transfer between currencies: what arrived (follows the rate until edited).
+    var toAmountText by rememberSaveable {
+        mutableStateOf(existing?.toAmountCents?.let { centsToText(it) } ?: "")
+    }
+    var toAmountTouched by rememberSaveable { mutableStateOf(existing?.toAmountCents != null) }
+
+    val mainCur = Fx.code(currency)
+    val fromCur = Fx.accountCurrency(data, accountId)
+    val toCur = Fx.accountCurrency(data, toAccountId)
+    val crossCurrency = type == TxType.TRANSFER && fromCur != toCur
+    val autoToAmount = parseAmountCents(amountText)?.takeIf { crossCurrency }
+        ?.let { Fx.convert(it, fromCur, toCur, data.settings) }
+    fun refCurrency(ref: String?): String = when {
+        ref != null && Providers.isNewRef(ref) ->
+            Fx.code(Providers.byKey(Providers.keyOfRef(ref))?.currency?.ifBlank { null } ?: currency)
+        else -> Fx.accountCurrency(data, ref)
+    }
 
     val amountFocus = remember { FocusRequester() }
     val sentenceFocus = remember { FocusRequester() }
@@ -348,13 +373,31 @@ fun AddEditScreen(
     }
 
     fun parseOffline(text: String) {
-        val parsed = NaturalLanguageParser.parse(text, data.learned, data.categories)
+        val parsed = NaturalLanguageParser.parse(text, data.learned, data.categories, data)
         drafts = parsed.map { p ->
+            var from = p.accountRef
+            var to = p.toAccountRef
+            if (p.type == TxType.TRANSFER) {
+                // One side named: the other is where this user usually moves money from/to.
+                if (from == null && to != null) from = data.account(to)?.let { Usage.preferredTransferSource(data, it.id) }
+                    ?: accounts.firstOrNull { it.id != to }?.id
+                if (to == null && from != null) to = data.account(from)?.let { Usage.preferredTransferTarget(data, it.id) }
+                    ?: accounts.firstOrNull { it.id != from }?.id
+            }
+            if (from == null && p.currency != null && Fx.code(p.currency) != mainCur) {
+                // "$15 netflix": the account they use most for that currency.
+                from = accounts.firstOrNull { Fx.code(it.currencyOr(currency)) == Fx.code(p.currency) }?.id
+            }
+            val account = from ?: accountId
+            // An amount written in another currency than the account's: today's rate.
+            val amount = p.currency?.takeIf { Fx.code(it) != refCurrency(account) }
+                ?.let { Fx.convert(p.amountCents, it, refCurrency(account), data.settings) } ?: p.amountCents
             Draft(
                 type = p.type,
-                amountCents = p.amountCents,
+                amountCents = amount,
                 categoryId = p.categoryId,
-                accountId = accountId,
+                accountId = account,
+                toAccountId = to,
                 note = p.note,
                 dateEpochDay = runCatching { LocalDate.parse(p.date).toEpochDay() }
                     .getOrElse { LocalDate.now().toEpochDay() },
@@ -392,11 +435,13 @@ fun AddEditScreen(
                             type = when (a.kind) {
                                 AiKind.INCOME -> TxType.INCOME
                                 AiKind.TRANSFER -> TxType.TRANSFER
+                                AiKind.VALUE_UPDATE -> DRAFT_VALUE
                                 else -> TxType.EXPENSE
                             },
                             amountCents = a.amountCents,
                             categoryId = a.categoryId,
                             accountId = a.accountId,
+                            toAccountId = a.toAccountId,
                             note = a.note.ifBlank {
                                 a.personName.ifBlank { a.planTitle }
                             },
@@ -446,6 +491,20 @@ fun AddEditScreen(
                 errorKey = "pick_category"; return
             }
         }
+        // A foreign-currency entry keeps the rate of its day; editing keeps the original rate.
+        val keptRate = existing?.takeIf { it.accountId == accountId && it.baseCents != null && it.amountCents > 0 }
+            ?.let { it.baseCents!!.toDouble() / it.amountCents }
+        val baseCents = when {
+            fromCur == mainCur -> null
+            keptRate != null -> (cents * keptRate).roundToLong()
+            else -> Fx.toMain(cents, fromCur, data.settings)
+        }
+        if (baseCents == null && fromCur != mainCur && type != TxType.TRANSFER) {
+            errorKey = "need_rate"; showRates = true; return
+        }
+        val toAmount = if (!crossCurrency) null
+            else (if (toAmountTouched) parseAmountCents(toAmountText) else autoToAmount)
+                ?: run { errorKey = "need_received"; return }
         val tx = (existing ?: Transaction(amountCents = cents)).copy(
             type = type,
             amountCents = cents,
@@ -456,9 +515,11 @@ fun AddEditScreen(
             merchant = merchant.trim(),
             dateEpochDay = dateEpochDay,
             source = source,
+            toAmountCents = toAmount,
+            baseCents = baseCents,
         )
         if (existing == null) repo.addTransaction(tx) else repo.updateTransaction(tx)
-        if (type != TxType.TRANSFER) repo.learn(note, merchant, categoryId)
+        if (type == TxType.EXPENSE || type == TxType.INCOME) repo.learn(note, merchant, categoryId)
         if (makeRecurring && existing == null) {
             repo.upsertRecurring(
                 Recurring(
@@ -487,8 +548,10 @@ fun AddEditScreen(
 
     fun applyAiAction(a: AiAction) {
         when (a.kind) {
+            AiKind.VALUE_UPDATE -> repo.setAccountValue(a.accountId, a.amountCents, a.dateEpochDay)
             AiKind.EXPENSE, AiKind.INCOME -> repo.addTransaction(
                 Transaction(
+                    baseCents = Fx.baseCentsFor(repo.data.value, a.accountId, a.amountCents),
                     type = if (a.kind == AiKind.INCOME) TxType.INCOME else TxType.EXPENSE,
                     amountCents = a.amountCents, categoryId = a.categoryId,
                     accountId = a.accountId, note = a.note, merchant = a.note,
@@ -500,6 +563,12 @@ fun AddEditScreen(
                     type = TxType.TRANSFER, amountCents = a.amountCents,
                     categoryId = "cat_other", accountId = a.accountId,
                     toAccountId = a.toAccountId, note = a.note,
+                    toAmountCents = run {
+                        val d = repo.data.value
+                        val f = Fx.accountCurrency(d, a.accountId)
+                        val t = Fx.accountCurrency(d, a.toAccountId)
+                        if (f == t) null else a.toAmountCents ?: Fx.convert(a.amountCents, f, t, d.settings)
+                    },
                     dateEpochDay = a.dateEpochDay, source = "ai",
                 ),
             )
@@ -601,7 +670,7 @@ fun AddEditScreen(
                         return
                     }
                 }
-                AiKind.TRANSFER -> if (a.toAccountId == null || a.toAccountId == d.accountId) {
+                AiKind.TRANSFER -> if ((d.toAccountId ?: a.toAccountId).let { it == null || it == d.accountId }) {
                     aiNotice = tr(
                         "Transfer needs two different accounts — uncheck or remove that item.",
                         "التحويل محتاج حسابين مختلفين — شيل العلامة أو احذف العنصر ده.",
@@ -612,20 +681,70 @@ fun AddEditScreen(
             }
         }
         for (d in included) {
-            val a = d.action
-            if (a == null) {
-                repo.addTransaction(
-                    Transaction(
-                        type = d.type, amountCents = d.amountCents,
-                        categoryId = d.categoryId, accountId = d.accountId,
-                        note = d.note, merchant = d.note,
-                        dateEpochDay = d.dateEpochDay, source = d.source,
-                    ),
+            if (d.action == null && d.type == TxType.TRANSFER &&
+                (d.toAccountId == null || d.toAccountId == d.accountId)
+            ) {
+                aiNotice = tr(
+                    "Transfer needs two different accounts — pick where the money went.",
+                    "التحويل محتاج حسابين مختلفين — اختار الفلوس راحت فين.",
                 )
-                repo.learn(d.note, d.note, d.categoryId)
+                return
+            }
+            // Spending in USD needs a rate so it can count in the monthly totals,
+            // and a transfer between currencies needs one to know what arrived.
+            val cur = refCurrency(d.accountId)
+            val toCurD = d.toAccountId?.let { refCurrency(it) }
+            val needsRate = ((d.type == TxType.EXPENSE || d.type == TxType.INCOME) && cur != mainCur &&
+                Fx.rate(data.settings, cur) == null) ||
+                (d.type == TxType.TRANSFER && toCurD != null && toCurD != cur && d.action?.toAmountCents == null &&
+                    Fx.convert(100, cur, toCurD, data.settings) == null)
+            if (needsRate) {
+                aiNotice = tr("Set the $cur rate first, then save.", "حدد سعر $cur الأول وبعدين احفظ.")
+                showRates = true
+                return
+            }
+        }
+        // Apps named in the sentence that the user has not added yet become accounts now.
+        fun resolve(ref: String): String =
+            if (Providers.isNewRef(ref)) repo.addProviderAccount(Providers.keyOfRef(ref), lang) ?: defaultAccountId
+            else ref
+        for (d in included) {
+            val a = d.action
+            val account = resolve(d.accountId)
+            val to = d.toAccountId?.let { resolve(it) }
+            if (a == null) {
+                val now = repo.data.value
+                when (d.type) {
+                    DRAFT_VALUE -> repo.setAccountValue(account, d.amountCents, d.dateEpochDay)
+                    TxType.TRANSFER -> {
+                        val f = Fx.accountCurrency(now, account)
+                        val t = Fx.accountCurrency(now, to)
+                        repo.addTransaction(
+                            Transaction(
+                                type = TxType.TRANSFER, amountCents = d.amountCents, categoryId = "cat_other",
+                                accountId = account, toAccountId = to, note = d.note,
+                                dateEpochDay = d.dateEpochDay, source = d.source,
+                                toAmountCents = if (f == t) null else Fx.convert(d.amountCents, f, t, now.settings),
+                            ),
+                        )
+                    }
+                    else -> {
+                        repo.addTransaction(
+                            Transaction(
+                                type = d.type, amountCents = d.amountCents,
+                                categoryId = d.categoryId, accountId = account,
+                                note = d.note, merchant = d.note,
+                                dateEpochDay = d.dateEpochDay, source = d.source,
+                                baseCents = Fx.baseCentsFor(now, account, d.amountCents),
+                            ),
+                        )
+                        repo.learn(d.note, d.note, d.categoryId)
+                    }
+                }
                 continue
             }
-            applyAiAction(a.copy(accountId = d.accountId, categoryId = d.categoryId))
+            applyAiAction(a.copy(accountId = account, toAccountId = to ?: a.toAccountId?.let { resolve(it) },
+                categoryId = d.categoryId))
             if (a.kind == AiKind.EXPENSE || a.kind == AiKind.INCOME) {
                 repo.learn(d.note, d.note, d.categoryId)
             }
@@ -742,7 +861,7 @@ fun AddEditScreen(
                             DraftCard(
                                 draft = draft,
                                 lang = lang,
-                                currency = currency,
+                                currency = refCurrency(draft.accountId),
                                 categories = data.categories.filter {
                                     !it.archived && it.type == draft.type
                                 }.sortedBy { it.sortOrder },
@@ -750,7 +869,8 @@ fun AddEditScreen(
                                 categoryName = data.category(draft.categoryId)?.name(lang)
                                     ?: draft.categoryId,
                                 categoryIcon = data.category(draft.categoryId)?.icon ?: "label",
-                                accountName = data.account(draft.accountId)?.name ?: draft.accountId,
+                                accountName = accountRefName(data, draft.accountId, lang),
+                                toAccountName = draft.toAccountId?.let { accountRefName(data, it, lang) },
                                 openMenu = openMenu,
                                 menuKeyPrefix = "draft-$index",
                                 onMenuChange = { openMenu = it },
@@ -783,7 +903,15 @@ fun AddEditScreen(
                     }
                 } else {
                     // ---- Manual form ----
-                    SegmentedChoice(
+                    if (type in TxType.valueTypes) {
+                        // A market value change of an investment ("Update value").
+                        Text(
+                            tr("Value update · not counted as income or spending",
+                                "تحديث قيمة · مش بيتحسب دخل ولا مصروف"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else SegmentedChoice(
                         options = listOf(
                             TxType.EXPENSE to S.t("expense", lang),
                             TxType.INCOME to S.t("income", lang),
@@ -805,7 +933,7 @@ fun AddEditScreen(
                         label = { Text(S.t("amount", lang)) },
                         prefix = {
                             Text(
-                                currency,
+                                fromCur,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -850,6 +978,24 @@ fun AddEditScreen(
                                     errorKey = null
                                 },
                                 label = { Text("+${fmtNumber(preset.toDouble(), lang)}") },
+                            )
+                        }
+                    }
+                    if (fromCur != mainCur && type != TxType.TRANSFER) {
+                        // Spending from a USD account: what it is in pounds, at today's rate.
+                        val inMain = parseAmountCents(amountText)?.let { Fx.toMain(it, fromCur, data.settings) }
+                        TextButton(onClick = { showRates = true }) {
+                            Icon(Icons.Filled.CurrencyExchange, contentDescription = null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(Tokens.spaceXs))
+                            Text(
+                                when {
+                                    Fx.rate(data.settings, fromCur) == null ->
+                                        tr("Set the $fromCur rate", "حدد سعر $fromCur")
+                                    inMain != null -> "≈ ${fmtMoney(inMain, currency, lang)} · " +
+                                        (rateLine(data, fromCur, lang) ?: "")
+                                    else -> rateLine(data, fromCur, lang) ?: ""
+                                },
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
@@ -930,7 +1076,7 @@ fun AddEditScreen(
                     )
                     Spacer(Modifier.height(Tokens.spaceL))
 
-                    if (type != TxType.TRANSFER) {
+                    if (type != TxType.TRANSFER && type !in TxType.valueTypes) {
                         Text(S.t("category", lang), style = MaterialTheme.typography.titleMedium)
                         if (suggestion != null) {
                             val suggestedCategory = data.category(suggestion.categoryId)
@@ -1086,6 +1232,35 @@ fun AddEditScreen(
                                 errorKey = null
                             },
                         )
+                        if (crossCurrency) {
+                            // e.g. 5,000 EGP from NBE arrived as $99 on Kast.
+                            Spacer(Modifier.height(Tokens.spaceM))
+                            OutlinedTextField(
+                                value = if (toAmountTouched) toAmountText else autoToAmount?.let { centsToText(it) } ?: "",
+                                onValueChange = {
+                                    toAmountText = sanitizeAmountInput(it)
+                                    toAmountTouched = true
+                                    errorKey = null
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = {
+                                    Text(tr("Received in ${data.account(toAccountId)?.name ?: ""}",
+                                        "وصل في ${data.account(toAccountId)?.name ?: ""}"))
+                                },
+                                prefix = { Text(toCur, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                supportingText = {
+                                    Text(
+                                        if (Fx.convert(100, fromCur, toCur, data.settings) == null)
+                                            tr("No rate yet: type what arrived.", "مفيش سعر لسه: اكتب اللي وصل.")
+                                        else tr("Filled from today's rate; change it to what actually arrived.",
+                                            "متحسب بسعر النهارده؛ غيّره للي وصل فعلاً."),
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(Tokens.radiusM),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            )
+                        }
                     } else {
                         Text(S.t("account", lang), style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(Tokens.spaceS))
@@ -1308,6 +1483,7 @@ fun AddEditScreen(
             DatePicker(state = datePickerState)
         }
     }
+    if (showRates) RateDialog(repo, data, lang) { showRates = false }
 }
 
 @Composable
@@ -1340,6 +1516,7 @@ private fun DraftCard(
     categoryName: String,
     categoryIcon: String,
     accountName: String,
+    toAccountName: String? = null,
     openMenu: String?,
     menuKeyPrefix: String,
     onMenuChange: (String?) -> Unit,
@@ -1354,8 +1531,9 @@ private fun DraftCard(
                 onCheckedChange = { onChange(draft.copy(included = it)) },
             )
             Column(Modifier.weight(1f)) {
+                val neutral = draft.type == TxType.TRANSFER || draft.type == DRAFT_VALUE
                 MoneyText(
-                    if (draft.type == TxType.INCOME) draft.amountCents else -draft.amountCents,
+                    if (draft.type == TxType.INCOME || neutral) draft.amountCents else -draft.amountCents,
                     currency, lang,
                     style = MaterialTheme.typography.titleMedium,
                     color = if (draft.type == TxType.INCOME) incomeColor()
@@ -1374,6 +1552,14 @@ private fun DraftCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (draft.action == null && (draft.type == TxType.TRANSFER || draft.type == DRAFT_VALUE)) {
+                    Text(
+                        if (draft.type == TxType.TRANSFER) "$accountName → ${toAccountName ?: "?"}"
+                        else if (lang == "ar") "القيمة الجديدة لـ $accountName" else "New value of $accountName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 draft.action?.let { a ->
                     val extra = when (a.kind) {
                         AiKind.LEND -> if (lang == "ar") "سلف لـ ${a.personName}" else "Lent to ${a.personName}"
@@ -1384,7 +1570,9 @@ private fun DraftCard(
                             else "Installments: ${a.planTitle} · ${a.count} payments"
                         AiKind.INSTALLMENT_PAYMENT ->
                             if (lang == "ar") "قسط: ${a.planTitle}" else "Installment: ${a.planTitle}"
-                        AiKind.TRANSFER -> if (lang == "ar") "تحويل بين حساباتك" else "Transfer between your accounts"
+                        AiKind.TRANSFER -> "$accountName → ${toAccountName ?: "?"}"
+                        AiKind.VALUE_UPDATE ->
+                            if (lang == "ar") "القيمة الجديدة لـ $accountName" else "New value of $accountName"
                         else -> ""
                     }
                     if (extra.isNotBlank()) {
@@ -1423,12 +1611,21 @@ private fun DraftCard(
                     AiKind.INSTALLMENT_PLAN -> if (lang == "ar") "خطة تقسيط" else "Installment plan"
                     AiKind.INSTALLMENT_PAYMENT -> if (lang == "ar") "دفع قسط" else "Pay installment"
                     AiKind.TRANSFER -> S.t("transfer", lang)
-                    else -> if (draft.type == TxType.INCOME) S.t("income", lang)
-                        else S.t("expense", lang)
+                    AiKind.VALUE_UPDATE -> if (lang == "ar") "تحديث القيمة" else "Value update"
+                    else -> when (draft.type) {
+                        TxType.INCOME -> S.t("income", lang)
+                        TxType.TRANSFER -> S.t("transfer", lang)
+                        DRAFT_VALUE -> if (lang == "ar") "تحديث القيمة" else "Value update"
+                        else -> S.t("expense", lang)
+                    }
                 }
                 FilterChip(
                     selected = draft.type == TxType.INCOME,
-                    onClick = { if (draft.action == null) onToggleType() },
+                    onClick = {
+                        if (draft.action == null && (draft.type == TxType.EXPENSE || draft.type == TxType.INCOME)) {
+                            onToggleType()
+                        }
+                    },
                     label = { Text(kindLabel) },
                     leadingIcon = {
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(18.dp))
@@ -1509,6 +1706,44 @@ private fun DraftCard(
                                     Icon(iconFor(account.icon), contentDescription = null)
                                 },
                                 trailingIcon = if (draft.accountId == account.id) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null) }
+                                } else null,
+                            )
+                        }
+                    }
+                }
+            }
+            if (draft.type == TxType.TRANSFER) item(key = "to-account") {
+                Box {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onMenuChange("$menuKeyPrefix-to") },
+                        label = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("→ ${toAccountName ?: "?"}", maxLines = 1)
+                                Icon(
+                                    Icons.Filled.ArrowDropDown,
+                                    contentDescription = S.t("to_account", lang),
+                                    Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
+                    DropdownMenu(
+                        expanded = openMenu == "$menuKeyPrefix-to",
+                        onDismissRequest = { onMenuChange(null) },
+                    ) {
+                        accounts.forEach { account ->
+                            DropdownMenuItem(
+                                text = { Text(account.name) },
+                                onClick = {
+                                    onChange(draft.copy(toAccountId = account.id))
+                                    onMenuChange(null)
+                                },
+                                leadingIcon = {
+                                    Icon(iconFor(account.icon), contentDescription = null)
+                                },
+                                trailingIcon = if (draft.toAccountId == account.id) {
                                     { Icon(Icons.Filled.Check, contentDescription = null) }
                                 } else null,
                             )

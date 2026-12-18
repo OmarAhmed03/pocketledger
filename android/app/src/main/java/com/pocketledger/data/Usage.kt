@@ -19,6 +19,7 @@ data class Usual(
     val amountCents: Long,
     val count: Int,
     val lastEpochDay: Long,
+    val toAccountId: String? = null, // set for a usual transfer route (from accountId)
 ) {
     val fixedAmount: Boolean get() = amountCents > 0
 }
@@ -93,6 +94,87 @@ object Usage {
             .groupBy { it.toAccountId!! }
             .mapValues { (_, txs) -> txs.sumOf { weight(it.dateEpochDay, today) } }
             .maxByOrNull { it.value }?.key
+    }
+
+    /** Usual source for transfers into [toAccountId]. */
+    fun preferredTransferSource(data: AppData, toAccountId: String, today: LocalDate = LocalDate.now()): String? {
+        val active = data.accounts.filter { !it.archived }.map { it.id }.toSet()
+        return data.transactions.asSequence()
+            .filter {
+                userEntered(it) && it.type == TxType.TRANSFER && it.toAccountId == toAccountId &&
+                    it.accountId != toAccountId && it.accountId in active
+            }
+            .sortedByDescending { it.dateEpochDay }
+            .take(30)
+            .groupBy { it.accountId }
+            .mapValues { (_, txs) -> txs.sumOf { weight(it.dateEpochDay, today) } }
+            .maxByOrNull { it.value }?.key
+    }
+
+    /** How much each active account is used, weighted toward recent entries (last 120 days). */
+    fun accountScores(data: AppData, today: LocalDate = LocalDate.now()): Map<String, Double> {
+        val since = today.minusDays(120).toEpochDay()
+        val scores = mutableMapOf<String, Double>()
+        for (tx in data.transactions) {
+            if (tx.deleted || tx.dateEpochDay < since) continue
+            val w = weight(tx.dateEpochDay, today)
+            scores[tx.accountId] = (scores[tx.accountId] ?: 0.0) + w
+            tx.toAccountId?.let { scores[it] = (scores[it] ?: 0.0) + w }
+        }
+        return scores
+    }
+
+    /** Active accounts, the ones in use first (then the user's own order). */
+    fun rankedAccounts(data: AppData, today: LocalDate = LocalDate.now()): List<Account> {
+        val scores = accountScores(data, today)
+        return data.accounts.filter { !it.archived }
+            .sortedWith(compareByDescending<Account> { scores[it.id] ?: 0.0 }.thenBy { it.sortOrder })
+    }
+
+    /**
+     * Accounts worth showing on Home: anything holding money or used in the
+     * last 90 days. Untouched empty presets step aside once others are in use.
+     */
+    fun visibleAccounts(data: AppData, today: LocalDate = LocalDate.now()): List<Account> {
+        val ranked = rankedAccounts(data, today)
+        val since = today.minusDays(90).toEpochDay()
+        val used = data.transactions.asSequence()
+            .filter { !it.deleted && it.dateEpochDay >= since }
+            .flatMap { sequenceOf(it.accountId, it.toAccountId) }
+            .filterNotNull().toSet()
+        val shown = ranked.filter { it.id in used || Reports.accountBalance(data, it.id) != 0L }
+        return if (shown.isEmpty()) ranked else shown
+    }
+
+    /**
+     * Money the user moves between the same two accounts again and again
+     * ("NBE → Telda"), at least twice in the last 120 days. [Usual.amountCents]
+     * is the typical amount when there is one.
+     */
+    fun transferRoutes(data: AppData, limit: Int = 3, today: LocalDate = LocalDate.now()): List<Usual> {
+        val active = data.accounts.filter { !it.archived }.map { it.id }.toSet()
+        val since = today.minusDays(120).toEpochDay()
+        return data.transactions.asSequence()
+            .filter {
+                userEntered(it) && it.type == TxType.TRANSFER && it.dateEpochDay >= since &&
+                    it.accountId in active && it.toAccountId in active && it.toAccountId != it.accountId
+            }
+            .groupBy { it.accountId to it.toAccountId!! }
+            .filter { it.value.size >= 2 }
+            .map { (route, txs) ->
+                val newest = txs.maxWith(compareBy<Transaction> { it.dateEpochDay }.thenBy { it.createdAt })
+                val byAmount = txs.groupBy { it.amountCents }
+                val top = byAmount.maxBy { (_, same) -> same.size * 1000L + same.maxOf { it.dateEpochDay } }
+                val fixed = if (top.value.size >= 2 && top.value.size * 2 >= txs.size) top.key else 0L
+                Usual(
+                    type = TxType.TRANSFER, label = "", merchant = "", note = newest.note.trim(),
+                    categoryId = newest.categoryId, accountId = route.first, amountCents = fixed,
+                    count = txs.size, lastEpochDay = newest.dateEpochDay, toAccountId = route.second,
+                ) to txs.sumOf { weight(it.dateEpochDay, today) }
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(limit)
     }
 
     /** Categories of [type], the ones this user picks most (recently) first. */
@@ -224,10 +306,10 @@ object Usage {
             .take(limit)
     }
 
-    /** Expenses recorded for [day]. */
+    /** Expenses recorded for [day], in the main currency. */
     fun spentOn(data: AppData, day: LocalDate = LocalDate.now()): Long =
         data.transactions.filter { !it.deleted && it.type == TxType.EXPENSE && it.dateEpochDay == day.toEpochDay() }
-            .sumOf { it.amountCents }
+            .sumOf { it.reportCents }
 
     /** Days left in the month including [today]. */
     fun daysLeftInMonth(today: LocalDate = LocalDate.now()): Int =

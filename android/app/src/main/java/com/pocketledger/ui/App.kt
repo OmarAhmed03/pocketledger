@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.pocketledger.data.Fx
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
@@ -167,17 +168,32 @@ fun PocketApp(
 
     /** One tap on a usual: add it as-is today, or open it when the amount varies. */
     fun addUsual(u: Usual) {
-        if (!u.fixedAmount) {
+        val data = repo.data.value
+        val fromCur = Fx.accountCurrency(data, u.accountId)
+        val foreign = fromCur != Fx.code(data.settings.currency)
+        val toCur = u.toAccountId?.let { Fx.accountCurrency(data, it) }
+        val toAmount = if (toCur != null && toCur != fromCur)
+            Fx.convert(u.amountCents, fromCur, toCur, data.settings) else null
+        // Varying amounts, or a currency with no rate yet, go through the editor.
+        if (!u.fixedAmount || (foreign && Fx.rate(data.settings, fromCur) == null) ||
+            (toCur != null && toCur != fromCur && toAmount == null)
+        ) {
             overlay = Overlay.Add(u.type, prefill = u)
             return
         }
+        val isRoute = u.type == TxType.TRANSFER && u.toAccountId != null
         val tx = Transaction(
-            type = u.type, amountCents = u.amountCents, categoryId = u.categoryId,
-            accountId = u.accountId, merchant = u.merchant.ifBlank { u.label },
-            note = if (u.note.equals(u.merchant, ignoreCase = true)) "" else u.note,
+            type = u.type, amountCents = u.amountCents,
+            categoryId = if (isRoute) "cat_other" else u.categoryId,
+            accountId = u.accountId, toAccountId = if (isRoute) u.toAccountId else null,
+            merchant = if (isRoute) "" else u.merchant.ifBlank { u.label },
+            note = if (isRoute) u.note else if (u.note.equals(u.merchant, ignoreCase = true)) "" else u.note,
             source = "manual",
+            toAmountCents = toAmount,
+            baseCents = Fx.baseCentsFor(data, u.accountId, u.amountCents),
         )
-        addWithUndo(tx, "${S.t("added_usual", lang)} · ${u.label} · ${fmtMoney(u.amountCents, settings.currency, lang)}")
+        val label = if (isRoute) "${data.account(u.accountId)?.name} → ${data.account(u.toAccountId)?.name}" else u.label
+        addWithUndo(tx, "${S.t("added_usual", lang)} · $label · ${fmtMoney(u.amountCents, fromCur, lang)}")
     }
 
     fun repeatToday(tx: Transaction) {
@@ -187,6 +203,8 @@ fun PocketApp(
                 id = UUID.randomUUID().toString(), dateEpochDay = LocalDate.now().toEpochDay(),
                 createdAt = now, updatedAt = now, deleted = false, source = "manual",
                 recurringId = null, linkId = null,
+                // Today's rate for today's entry.
+                baseCents = Fx.baseCentsFor(repo.data.value, tx.accountId, tx.amountCents) ?: tx.baseCents,
             ),
             S.t("added_again", lang),
         )

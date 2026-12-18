@@ -5,6 +5,12 @@ import java.time.LocalDate
 data class ParsedTx(
     val type: String, val amountCents: Long, val categoryId: String, val note: String,
     val date: String, val confidence: Double, val source: String = "nl",
+    // Accounts named in the sentence: an account id, or "new:<provider>" for a
+    // known app/bank the user has not added yet (it is created on save).
+    val accountRef: String? = null,
+    val toAccountRef: String? = null,
+    // Currency written in the sentence ("$20", "20 دولار"), if any.
+    val currency: String? = null,
 ) {
     fun toTransaction(accountId: String = "acc_cash") = com.pocketledger.data.Transaction(
         type = type, amountCents = amountCents, categoryId = categoryId, accountId = accountId,
@@ -56,14 +62,41 @@ object NaturalLanguageParser {
         "الاثنين" to 1, "التلات" to 2, "الثلاثاء" to 2, "الاربع" to 3, "الأربعاء" to 3, "الخميس" to 4,
         "الجمعة" to 5, "السبت" to 6)
 
+    // Moving money between the user's own accounts.
+    private val transferWords = listOf("transfer", "transferred", "moved", "move", "top up", "topped up",
+        "topup", "deposit", "deposited", "invest", "invested", "حولت", "حوّلت", "تحويل", "نقلت", "شحنت",
+        "اودعت", "أودعت", "ايداع", "إيداع", "استثمرت", "حطيت")
+    private val withdrawWords = listOf("withdrew", "withdraw", "withdrawal", "atm", "cashed out", "سحبت", "سحب")
+    // "Thndr is 52,000 now": the current value of an investment.
+    private val valueWords = listOf("now", "worth", "value", "valued", "is at", "balance", "بقى", "بقت",
+        "بقا", "بقي", "قيمته", "قيمتها", "قيمة", "رصيد", "رصيده", "وصل", "وصلت")
+    private val incomeCats = setOf("cat_salary", "cat_freelance", "cat_gift_in")
+
+    private fun isArabic(w: String) = w.any { it in '\u0600'..'\u06FF' }
+
+    private fun hasWord(low: String, words: List<String>): Boolean = words.any { w ->
+        val p = if (isArabic(w)) "(?<![\\p{L}])(?:[وف])?${Regex.escape(w)}"
+            else "(?<![\\p{L}])${Regex.escape(w)}(?![\\p{L}])"
+        Regex(p).containsMatchIn(low)
+    }
+
+    private fun detectCurrency(low: String): String? = when {
+        Regex("""\$|(?<![\p{L}])(usd|usdt|dollars?|دولار|دولارات|تيثر)(?![\p{L}])""").containsMatchIn(low) -> "USD"
+        Regex("""€|(?<![\p{L}])(eur|euros?|يورو)(?![\p{L}])""").containsMatchIn(low) -> "EUR"
+        Regex("""(?<![\p{L}])(egp|جنيه|جنيها|جنيهات)(?![\p{L}])""").containsMatchIn(low) -> "EGP"
+        else -> null
+    }
+
     fun parse(input: String, learned: List<com.pocketledger.data.LearnedRule> = emptyList(),
-              categories: List<com.pocketledger.data.Category> = com.pocketledger.data.Presets.categories()): List<ParsedTx> {
+              categories: List<com.pocketledger.data.Category> = com.pocketledger.data.Presets.categories(),
+              data: com.pocketledger.data.AppData? = null): List<ParsedTx> {
         if (input.isBlank()) return emptyList()
         val parts = input.split(Regex("""\s*(?:;|\n|\band\b|\+)\s*""", RegexOption.IGNORE_CASE))
             .flatMap { it.split(Regex("""\s+و\s+""")) }
-        val parsed = parts.mapNotNull { parseSegment(it) }
-        val result = parsed.ifEmpty { listOfNotNull(parseSegment(input)) }
+        val parsed = parts.mapNotNull { parseSegment(it, data) }
+        val result = parsed.ifEmpty { listOfNotNull(parseSegment(input, data)) }
         return result.map { tx ->
+            if (tx.type != "expense" && tx.type != "income") return@map tx
             val sug = com.pocketledger.data.Categorizer.suggest(tx.note, tx.type, learned, categories)
             if (sug != null && sug.confidence >= 0.75) tx.copy(categoryId = sug.categoryId,
                 confidence = maxOf(tx.confidence, sug.confidence)) else tx
@@ -76,7 +109,7 @@ object NaturalLanguageParser {
             .joinToString("")
     }
 
-    private fun parseSegment(raw: String): ParsedTx? {
+    private fun parseSegment(raw: String, data: com.pocketledger.data.AppData? = null): ParsedTx? {
         val text = normDigits(raw).trim(); if (text.isEmpty()) return null
         val low = text.lowercase()
 
@@ -115,16 +148,61 @@ object NaturalLanguageParser {
         val type = if (isIncome) "income" else "expense"
         if (type == "expense" && category in listOf("cat_salary", "cat_freelance", "cat_gift_in")) category = "cat_other"
 
-        var note = text.replace(amountText, " ", ignoreCase = true)
+        // Accounts named in the sentence decide where the money moved.
+        val mentions = data?.let { com.pocketledger.data.AccountMentions.find(text, it) } ?: emptyList()
+        val distinct = mentions.distinctBy { it.ref }
+        val currency = detectCurrency(low)
+        val transferWord = hasWord(low, transferWords)
+        val withdrawWord = hasWord(low, withdrawWords)
+        var outType = type
+        var accountRef: String? = distinct.firstOrNull()?.ref
+        var toAccountRef: String? = null
+        val From = com.pocketledger.data.AccountMention.Role.FROM
+        val To = com.pocketledger.data.AccountMention.Role.TO
+        when {
+            distinct.size >= 2 && (transferWord || withdrawWord || distinct.any { it.role != com.pocketledger.data.AccountMention.Role.NONE }) -> {
+                val from = distinct.firstOrNull { it.role == From } ?: distinct.firstOrNull { it.role != To } ?: distinct[0]
+                val to = distinct.firstOrNull { it.role == To && it.ref != from.ref } ?: distinct.first { it.ref != from.ref }
+                outType = "transfer"; accountRef = from.ref; toAccountRef = to.ref
+            }
+            distinct.size == 1 && distinct[0].investment && hasWord(low, valueWords) &&
+                !typeExplicit && !transferWord && !withdrawWord -> outType = "value"
+            distinct.size == 1 && (transferWord || withdrawWord) && category !in incomeCats -> {
+                val m = distinct[0]
+                outType = "transfer"
+                if (withdrawWord || m.role == From) {
+                    accountRef = m.ref
+                    toAccountRef = if (withdrawWord) data?.let { d ->
+                        d.accounts.firstOrNull { !it.archived && com.pocketledger.data.Providers.of(it)?.key == "cash" }?.id
+                            ?: com.pocketledger.data.Providers.newRef("cash")
+                    } else null
+                    if (toAccountRef == accountRef) toAccountRef = null
+                } else { accountRef = null; toAccountRef = m.ref }
+            }
+        }
+        if (outType == "transfer" || outType == "value") {
+            category = if (outType == "value") "cat_market" else "cat_other"
+        }
+        val noteBase = if (mentions.isEmpty()) text else com.pocketledger.data.AccountMentions.strip(text, mentions)
+
+        var note = noteBase.replace(amountText, " ", ignoreCase = true)
             .replace(Regex("""\d+\s*days?\s*ago""", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""\b(egp|usd|eur|pounds?|spent|paid|bought|buy|pay|received|got|on|for|at|yesterday|today|tomorrow)\b""",
                 RegexOption.IGNORE_CASE), " ")
             .replace(Regex("""(جنيه|جنيها|بـ|دفعت|اشتريت|صرفت|قبضت|استلمت|امبارح|النهاردة|النهارده|بكرة|بكره|على|في|من)"""), " ")
+            .replace(Regex("""\$|€|(?<![\p{L}])(usdt|usd|dollars?|euros?|eur|دولار|دولارات|يورو)(?![\p{L}])""", RegexOption.IGNORE_CASE), " ")
+            .let { n -> if (outType == "transfer" || outType == "value") n
+                .replace(Regex("""(?<![\p{L}])(transferred|transfer|moved|move|topped up|top up|topup|deposited|deposit|invested|invest|withdrew|withdrawal|withdraw|atm|cashed out|to|into|now|worth|value|valued|is at|is|balance|my)(?![\p{L}])""", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("""(حولت|حوّلت|تحويل|نقلت|شحنت|اودعت|أودعت|ايداع|إيداع|استثمرت|حطيت|سحبت|سحب|بقى|بقت|بقا|بقي|قيمته|قيمتها|قيمة|رصيده|رصيد|وصلت|وصل)"""), " ")
+                else n }
             .replace(Regex("""\s+"""), " ").trim().trim('-', '–', '—', ':').trim()
         if (note.isEmpty()) note = ""
 
         val confidence = minOf(1.0, 0.5 + (if (catKnown) 0.25 else 0.0) +
             (if (typeExplicit) 0.15 else 0.0) + (if (dateExplicit) 0.1 else 0.0))
-        return ParsedTx(type, Math.round(amount * 100), category, note, date.toString(), confidence, "nl")
+        val finalConfidence = if (outType == "transfer" && accountRef != null && toAccountRef != null)
+            maxOf(confidence, 0.85) else confidence
+        return ParsedTx(outType, Math.round(amount * 100), category, note, date.toString(), finalConfidence, "nl",
+            accountRef = accountRef, toAccountRef = toAccountRef, currency = currency)
     }
 }

@@ -150,8 +150,8 @@ fun TransactionsScreen(
         )
     }
     val grouped = remember(filtered) { filtered.groupBy { it.dateEpochDay } }
-    val filteredOut = remember(filtered) { filtered.filter { it.type == TxType.EXPENSE }.sumOf { it.amountCents } }
-    val filteredIn = remember(filtered) { filtered.filter { it.type == TxType.INCOME }.sumOf { it.amountCents } }
+    val filteredOut = remember(filtered) { filtered.filter { it.type == TxType.EXPENSE }.sumOf { it.reportCents } }
+    val filteredIn = remember(filtered) { filtered.filter { it.type == TxType.INCOME }.sumOf { it.reportCents } }
     val filtersActive = query.isNotBlank() || typeFilter != "all" || accountFilter != null ||
         categoryFilter != null || periodFilter != "all"
 

@@ -11,18 +11,29 @@ object TxType {
     const val REPAY_IN = "repay_in"   // They repaid me (balance up)
     const val REPAY_OUT = "repay_out" // I repaid them (balance down)
     val loanTypes = setOf(LOAN_OUT, LOAN_IN, REPAY_IN, REPAY_OUT)
+    // Market value changes of an investment or crypto account ("Update value"):
+    // they move that account's balance but are never income or expense.
+    const val GAIN = "gain"
+    const val LOSS = "loss"
+    val valueTypes = setOf(GAIN, LOSS)
 }
 
 data class Account(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val type: String = "cash", // cash|bank|card|wallet|savings|other
+    val type: String = "cash", // cash|bank|card|wallet|savings|investment|crypto|other
     val icon: String = "payments",
     val colorHex: String = "#276749",
-    val openingBalanceCents: Long = 0,
+    val openingBalanceCents: Long = 0, // in this account's currency
     val archived: Boolean = false,
     val sortOrder: Int = 0,
-)
+    val currency: String = "", // ISO code; blank = the app's main currency
+    val provider: String = "", // Providers key (nbe, telda, ...) or blank for a custom account
+) {
+    fun currencyOr(main: String): String = currency.ifBlank { main }
+    /** Holdings whose value moves with the market: tracked with "Update value". */
+    val isInvestment: Boolean get() = type == "investment" || type == "crypto"
+}
 
 data class Category(
     val id: String = UUID.randomUUID().toString(),
@@ -52,7 +63,17 @@ data class Transaction(
     val source: String = "manual", // manual|nl|voice|receipt|sms|recurring|sample|import|loan|installment|ai
     val recurringId: String? = null,
     val linkId: String? = null, // loan / repayment / installment-plan / installment-item id
-) { val date: LocalDate get() = LocalDate.ofEpochDay(dateEpochDay) }
+    // Transfer between accounts in different currencies: what arrived, in the
+    // destination account's currency. Null means the same as amountCents.
+    val toAmountCents: Long? = null,
+    // The amount in the app's main currency when the account uses another one,
+    // fixed at the rate of the day it was recorded. Null means amountCents.
+    val baseCents: Long? = null,
+) {
+    val date: LocalDate get() = LocalDate.ofEpochDay(dateEpochDay)
+    /** The amount every report, budget and total counts, in the main currency. */
+    val reportCents: Long get() = baseCents ?: amountCents
+}
 
 data class Budget(
     val id: String = UUID.randomUUID().toString(),
@@ -103,6 +124,11 @@ data class Settings(
     val onboarded: Boolean = false,
     val sampleData: Boolean = false,
     val notifyDue: Boolean = true,
+    // Exchange rates: units of the main currency for one unit of each currency
+    // (for example "USD" to 49.5). Fetched on tap or typed in by the user.
+    val rates: Map<String, Double> = emptyMap(),
+    val ratesUpdatedAt: Long = 0,
+    val ratesSource: String = "", // auto|manual
 )
 
 data class AppData(
@@ -170,6 +196,7 @@ object Presets {
             inc("cat_bonus", "Bonus", "مكافأة", "star", "#B7791F"),
             inc("cat_other_income", "Other Income", "دخل آخر", "attach_money", "#5A6C7D"),
             Category("cat_loan", "Loans", "سلف وديون", "loan", "handshake", "#C05621", false, false, i++),
+            Category("cat_market", "Gains & losses", "أرباح وخسائر", "market", "trending_up", "#2F855A", false, false, i++),
         )
     }
 }

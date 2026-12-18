@@ -1,9 +1,44 @@
 # Changelog
 
-## 0.1.5 — unreleased
+## 0.2.0 — unreleased
 
-The app now adapts to how you use it — learned on your phone from your own
-entries, with no tracking and nothing extra stored.
+Track money across the apps and banks you actually use, in their own
+currencies, and the app now adapts to how you use it — learned on your phone
+from your own entries, with no tracking and nothing extra stored.
+
+### Money across apps and currencies
+
+- **Your accounts in one tap** — NBE, Telda, mobile wallet, Thndr, Kast,
+  Bybit and cash as ready-made accounts (Home, More → Accounts, or "Start
+  from" when adding an account). Your existing Cash and Wallet accounts are
+  recognized as such.
+- **Per-account currency** — an account can hold EGP, USD, EUR, GBP, SAR or
+  AED; Kast and Bybit start in USD (USDT counts as USD). Balances show in the
+  account's own currency with the EGP value beside them, and the total
+  balance, reports and budgets count everything in EGP. Each entry keeps the
+  rate of the day it was recorded, so old months do not change when the rate
+  does.
+- **USD rate, fetched on tap** — "Fetch today's rate" sends one request for a
+  public exchange-rate file (nothing about you); you can always type the rate
+  instead. The rate and how old it is show under the total balance.
+- **Transfers between currencies** — moving 5,000 EGP from NBE to Kast asks
+  what arrived in USD, pre-filled from the rate so you can correct it for fees.
+- **Investments: Update value** — for Thndr, Bybit and any investment or
+  crypto account, type the value the app shows; the difference is recorded as
+  a gain or loss (with your total return), never as income or spending.
+- **Accounts in sentences** — "moved 5000 from NBE to Telda", "حولت ٢٠٠٠ من
+  الأهلي لتلدا", "paid 200 uber with telda", "سحبت ١٠٠٠ من الأهلي" (to cash),
+  "Thndr is 52000 now", "netflix 15$" (goes to your USD account). An app you
+  have not added yet is created when you save; the preview marks it as new.
+  Cloud AI gets the same account names, currencies and value updates.
+- **Home reorganizes itself** — "Your money" groups everyday money and
+  investments, busiest first; empty accounts you never use are tucked away;
+  regular transfers ("NBE → Telda · 5,000") join your usuals; and once your
+  money lives in several places the accounts card moves up under the
+  shortcuts. Account pickers list the accounts you use most first.
+- **CSV export** adds each entry's currency and an `amount_main` column.
+
+### Adapts to how you use it
 
 - **Home is built for daily entry** — type or say what you spent right on
   Home ("coffee 85 and taxi 120") and it opens already understood for a quick

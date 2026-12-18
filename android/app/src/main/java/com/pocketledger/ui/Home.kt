@@ -57,6 +57,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pocketledger.data.AppData
+import com.pocketledger.data.Account
+import com.pocketledger.data.Fx
 import com.pocketledger.data.InstallmentMath
 import com.pocketledger.data.LoanMath
 import com.pocketledger.data.Period
@@ -93,9 +95,23 @@ fun HomeScreen(
     val totalBalance = remember(data) { Reports.totalBalance(data) }
     val monthSummary = remember(data) { Reports.summary(data.transactions, Period.month()) }
     val spentToday = remember(data) { Usage.spentOn(data) }
-    val accounts = remember(data) {
-        data.accounts.filter { !it.archived }.sortedBy { it.sortOrder }
-            .map { it to Reports.accountBalance(data, it.id) }
+    // Once money lives in several places (or in USD, or invested), the
+    // accounts card moves up right under the shortcuts.
+    val accountsUp = remember(data) {
+        Usage.visibleAccounts(data).size >= 3 || Fx.foreignCurrencies(data).isNotEmpty() ||
+            data.accounts.any { !it.archived && it.isInvestment }
+    }
+    val routes = remember(data) { Usage.transferRoutes(data, limit = 2) }
+    var valueFor by remember { mutableStateOf<Account?>(null) }
+    var showRates by remember { mutableStateOf(false) }
+    val accountsSection: @Composable () -> Unit = {
+        SectionHeader(if (lang == "ar") "فلوسك فين" else "Your money")
+        AccountsOverview(
+            data = data, lang = lang,
+            onUpdateValue = { valueFor = it },
+            onAddProvider = { repo.addProviderAccount(it.key, lang) },
+            onOpenRates = { showRates = true },
+        )
     }
     val overallBudget = remember(data) {
         Reports.budgetStatuses(data).firstOrNull { it.budget.categoryId == null }
@@ -154,6 +170,9 @@ fun HomeScreen(
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
+                    HeroRateLine(data, lang, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)) {
+                        showRates = true
+                    }
                     Spacer(Modifier.height(Tokens.spaceL))
                     HorizontalDivider(color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f))
                     Spacer(Modifier.height(Tokens.spaceM))
@@ -203,14 +222,15 @@ fun HomeScreen(
             QuickEntryCard(lang = lang, onSentence = onSentence, onAddType = onAddType)
         }
 
-        if (usuals.isNotEmpty()) {
+        if (usuals.isNotEmpty() || routes.isNotEmpty()) {
             item(key = "usuals") {
                 SectionHeader(S.t("usuals", lang))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS),
                     verticalArrangement = Arrangement.spacedBy(Tokens.spaceS),
                 ) {
-                    usuals.forEach { u ->
+                    // Regular moves between the user's own accounts ("NBE → Telda").
+                    (routes + usuals).forEach { u ->
                         UsualChip(
                             usual = u, data = data, currency = currency, lang = lang,
                             onClick = { onUsual(u) }, onLongClick = { onUsualEdit(u) },
@@ -225,6 +245,8 @@ fun HomeScreen(
                 )
             }
         }
+
+        if (accountsUp) item(key = "accounts") { accountsSection() }
 
         if (overallBudget != null) {
             item(key = "budget") {
@@ -374,44 +396,7 @@ fun HomeScreen(
             }
         }
 
-        if (accounts.isNotEmpty()) {
-            item(key = "accounts") {
-                SectionHeader(S.t("accounts", lang))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
-                    items(accounts, key = { it.first.id }) { (account, balance) ->
-                        Surface(
-                            shape = RoundedCornerShape(Tokens.radiusL),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .width(152.dp)
-                                .semantics {
-                                    contentDescription =
-                                        "${account.name} ${fmtMoney(balance, currency, lang)}"
-                                },
-                        ) {
-                            Column(Modifier.padding(Tokens.spaceM)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconAvatar(account.icon, account.colorHex, size = 36)
-                                    Spacer(Modifier.width(Tokens.spaceS))
-                                    Text(
-                                        account.name,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Spacer(Modifier.height(Tokens.spaceM))
-                                MoneyText(
-                                    balance, currency, lang,
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        if (!accountsUp) item(key = "accounts") { accountsSection() }
 
         item(key = "chart") {
             SectionHeader(
@@ -463,6 +448,9 @@ fun HomeScreen(
 
         item(key = "bottom_space") { Spacer(Modifier.height(Tokens.spaceXl)) }
     }
+
+    valueFor?.let { acc -> ValueDialog(repo, data, acc, lang) { valueFor = null } }
+    if (showRates) RateDialog(repo, data, lang) { showRates = false }
 }
 
 private fun greeting(lang: String): String = when (LocalTime.now().hour) {
@@ -556,11 +544,16 @@ private fun UsualChip(
 ) {
     val category = data.category(usual.categoryId)
     val shape = RoundedCornerShape(Tokens.radiusS)
-    val amountText = if (usual.fixedAmount) {
-        fmtMoney(if (usual.type == TxType.INCOME) usual.amountCents else -usual.amountCents,
-            currency, lang, showSign = usual.type == TxType.INCOME)
-    } else {
-        category?.name(lang) ?: ""
+    val isRoute = usual.type == TxType.TRANSFER
+    val chipCurrency = data.account(usual.accountId)?.currencyOr(currency) ?: currency
+    val label = if (isRoute) "${data.account(usual.accountId)?.name ?: ""} → ${data.account(usual.toAccountId)?.name ?: ""}"
+        else usual.label
+    val amountText = when {
+        isRoute && usual.fixedAmount -> fmtMoney(usual.amountCents, chipCurrency, lang)
+        isRoute -> S.t("transfer", lang)
+        usual.fixedAmount -> fmtMoney(if (usual.type == TxType.INCOME) usual.amountCents else -usual.amountCents,
+            chipCurrency, lang, showSign = usual.type == TxType.INCOME)
+        else -> category?.name(lang) ?: ""
     }
     Surface(
         shape = shape,
@@ -576,17 +569,18 @@ private fun UsualChip(
                 onLongClick = onLongClick,
                 onClick = onClick,
             )
-            .semantics { contentDescription = "${usual.label} $amountText" },
+            .semantics { contentDescription = "$label $amountText" },
     ) {
         Row(
             Modifier.padding(start = Tokens.spaceS, end = Tokens.spaceM, top = Tokens.spaceS, bottom = Tokens.spaceS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconAvatar(category?.icon ?: "label", category?.colorHex ?: "#5A6C7D", size = 32)
+            if (isRoute) IconAvatar("swap_horiz", "#4A5568", size = 32)
+            else IconAvatar(category?.icon ?: "label", category?.colorHex ?: "#5A6C7D", size = 32)
             Spacer(Modifier.width(Tokens.spaceS))
             Column(Modifier.widthIn(max = 148.dp)) {
                 Text(
-                    usual.label,
+                    label,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
