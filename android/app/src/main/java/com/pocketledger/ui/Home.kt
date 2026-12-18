@@ -49,8 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -556,7 +554,6 @@ private fun UsualChip(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
     val category = data.category(usual.categoryId)
     val shape = RoundedCornerShape(Tokens.radiusS)
     val amountText = if (usual.fixedAmount) {
@@ -575,10 +572,8 @@ private fun UsualChip(
                 role = Role.Button,
                 onClickLabel = S.t("add", lang),
                 onLongClickLabel = S.t("edit", lang),
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                },
+                // combinedClickable gives the long-press haptic itself.
+                onLongClick = onLongClick,
                 onClick = onClick,
             )
             .semantics { contentDescription = "${usual.label} $amountText" },
