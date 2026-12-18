@@ -1,5 +1,8 @@
 package com.pocketledger
 
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.pocketledger.data.Debt
@@ -28,6 +31,16 @@ class ScreenshotTest {
         theme = "android:Theme.Material.NoActionBar",
         showSystemUi = false,
     )
+
+    private val resultRegistryOwner = FakeResultRegistryOwner()
+
+    /** Snapshot with an ActivityResultRegistryOwner, which Paparazzi lacks (no Activity). */
+    private fun snap(name: String, content: @Composable () -> Unit) =
+        paparazzi.snapshot(name = name) {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides resultRegistryOwner) {
+                content()
+            }
+        }
 
     private fun repo(theme: String, language: String): Repository {
         val repo = Repository.get(paparazzi.context)
@@ -71,19 +84,19 @@ class ScreenshotTest {
 
     @Test fun homeLight() {
         val repo = repo("light", "en")
-        paparazzi.snapshot(name = "01-home-light") { PocketApp(repo) }
+        snap("01-home-light") { PocketApp(repo) }
     }
 
     @Test fun transactionsLight() {
         val repo = repo("light", "en")
-        paparazzi.snapshot(name = "02-transactions-light") {
+        snap("02-transactions-light") {
             PocketApp(repo, initialTabName = "ACTIVITY")
         }
     }
 
     @Test fun addLight() {
         val repo = repo("light", "en")
-        paparazzi.snapshot(name = "03-add-light") {
+        snap("03-add-light") {
             PocketTheme(themeSetting = "light", language = "en") {
                 AddEditScreen(
                     repo = repo, lang = "en", existing = null,
@@ -95,33 +108,33 @@ class ScreenshotTest {
 
     @Test fun reportsLight() {
         val repo = repo("light", "en")
-        paparazzi.snapshot(name = "04-reports-light") {
+        snap("04-reports-light") {
             PocketApp(repo, initialTabName = "REPORTS")
         }
     }
 
     @Test fun moreLight() {
         val repo = repo("light", "en")
-        paparazzi.snapshot(name = "05-more-light") {
+        snap("05-more-light") {
             PocketApp(repo, initialTabName = "MORE")
         }
     }
 
     @Test fun homeDark() {
         val repo = repo("dark", "en")
-        paparazzi.snapshot(name = "06-home-dark") { PocketApp(repo) }
+        snap("06-home-dark") { PocketApp(repo) }
     }
 
     @Test fun reportsDark() {
         val repo = repo("dark", "en")
-        paparazzi.snapshot(name = "07-reports-dark") {
+        snap("07-reports-dark") {
             PocketApp(repo, initialTabName = "REPORTS")
         }
     }
 
     @Test fun addArabic() {
         val repo = repo("light", "ar")
-        paparazzi.snapshot(name = "09-add-arabic") {
+        snap("09-add-arabic") {
             PocketTheme(themeSetting = "light", language = "ar") {
                 AddEditScreen(
                     repo = repo, lang = "ar", existing = null,
@@ -133,6 +146,6 @@ class ScreenshotTest {
 
     @Test fun homeArabic() {
         val repo = repo("light", "ar")
-        paparazzi.snapshot(name = "08-home-arabic") { PocketApp(repo) }
+        snap("08-home-arabic") { PocketApp(repo) }
     }
 }
