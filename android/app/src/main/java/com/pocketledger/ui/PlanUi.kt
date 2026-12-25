@@ -106,6 +106,8 @@ internal fun PlanItemDialog(
     var day by remember { mutableStateOf(initial.epochDay) }
     var minute by remember { mutableStateOf(initial.minute) }
     var duration by remember { mutableStateOf(initial.durationMin) }
+    var ticket by remember { mutableStateOf(initial.ticket) }
+    var waiting by remember { mutableStateOf(initial.waitingOn) }
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     val t0 = today.toEpochDay()
@@ -147,6 +149,12 @@ internal fun PlanItemDialog(
                             { Text(loc(lang, "$m min", "${Digits.of(m, "ar")} دقيقة")) })
                     }
                 }
+                if (kind == PlanKind.WORK) {
+                    OutlinedTextField(ticket, { ticket = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text(loc(lang, "Ticket, e.g. a Jira key (optional)", "رقم التيكت، زي Jira (اختياري)")) })
+                    OutlinedTextField(waiting, { waiting = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text(loc(lang, "Waiting on (optional)", "مستني مين أو إيه (اختياري)")) })
+                }
                 if (!isNew) TextButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.width(Tokens.spaceS))
@@ -157,7 +165,8 @@ internal fun PlanItemDialog(
         confirmButton = {
             Button(enabled = title.isNotBlank(), onClick = {
                 onSave(initial.copy(title = title.trim(), kind = kind, epochDay = day,
-                    minute = if (day == null) null else minute, durationMin = duration))
+                    minute = if (day == null) null else minute, durationMin = duration,
+                    ticket = if (kind == PlanKind.WORK) ticket.trim() else "", waitingOn = if (kind == PlanKind.WORK) waiting.trim() else ""))
             }) { Text(S.t("save", lang)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(S.t("cancel", lang)) } },

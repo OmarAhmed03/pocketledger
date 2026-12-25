@@ -98,6 +98,10 @@ fun TodayScreen(
             Spacer(Modifier.height(Tokens.spaceS))
         }
         item(key = "hero") { NextPrayerHero(life, now, lang, onOpenWorship) }
+        item(key = "live") {
+            life.activeFocus?.let { RunningFocusCard(repo, it, lang, Modifier.padding(top = Tokens.spaceM)) }
+            AlertsOffer(repo, life, lang)
+        }
         item(key = "title") {
             Row(Modifier.fillMaxWidth().padding(top = Tokens.spaceL, bottom = Tokens.spaceS),
                 verticalAlignment = Alignment.CenterVertically) {

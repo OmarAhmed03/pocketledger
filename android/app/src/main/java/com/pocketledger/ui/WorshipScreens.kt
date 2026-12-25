@@ -634,6 +634,7 @@ private fun WorshipSettingsScreen(repo: Repository, lang: String, today: LocalDa
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Tokens.spaceL)) {
         item { LifeHeader(loc(lang, "Prayer times", "مواقيت الصلاة"),
             loc(lang, "Egyptian Survey Authority method", "طريقة الهيئة المصرية العامة للمساحة"), lang, onBack) }
+        item { AlertSettings(repo, life, today, lang) }
         item {
             SectionHeader(loc(lang, "City", "المدينة"))
             AppCard(Modifier.fillMaxWidth()) {
@@ -664,6 +665,34 @@ private fun WorshipSettingsScreen(repo: Repository, lang: String, today: LocalDa
             }
             Spacer(Modifier.height(Tokens.spaceL))
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AlertSettings(repo: Repository, life: LifeData, today: LocalDate, lang: String) {
+    var wanted by remember { mutableStateOf<(LifeData) -> LifeData>({ it }) }
+    var blocked by remember { mutableStateOf(false) }
+    val ask = rememberNotificationGate { ok -> blocked = !ok; if (ok) repo.updateLife { wanted(it).copy(alertsAsked = true) } }
+    fun turnOn(change: (LifeData) -> LifeData) { wanted = change; ask() }
+    SectionHeader(loc(lang, "Alerts", "التنبيهات"))
+    AppCard(Modifier.fillMaxWidth()) {
+        Text(loc(lang, "At prayer time", "وقت الصلاة"), style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
+            Prayer.all.forEach { key ->
+                val on = key in life.notifyPrayers
+                FilterChip(on, { if (on) repo.updateLife { it.copy(notifyPrayers = it.notifyPrayers - key) }
+                    else turnOn { it.copy(notifyPrayers = it.notifyPrayers + key) } }, { Text(Prayer.name(key, today, lang)) })
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(loc(lang, "10 minutes before tasks and sessions", "قبل المهام والجلسات بعشر دقايق"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(life.notifyPlan, { v -> if (v) turnOn { it.copy(notifyPlan = true) } else repo.updateLife { it.copy(notifyPlan = false) } })
+        }
+        if (blocked) Text(loc(lang, "Notifications are off for this app. Allow them in Android settings.", "الإشعارات مقفولة للتطبيق. افتحها من إعدادات أندرويد."),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Text(loc(lang, "If alerts come late, take this app off battery saving.", "لو التنبيه بيتأخر، شيل التطبيق من توفير البطارية."),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

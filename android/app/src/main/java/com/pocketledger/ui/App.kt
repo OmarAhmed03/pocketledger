@@ -66,8 +66,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.pocketledger.data.Fx
+import com.pocketledger.data.FocusLog
 import com.pocketledger.data.PlanItem
 import com.pocketledger.data.PlanKind
+import com.pocketledger.data.QuickPart
+import com.pocketledger.data.QuickSentence
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
@@ -121,6 +124,9 @@ fun PocketApp(
     // A money tab name (HOME, ACTIVITY, REPORTS, MORE) or a Section name.
     initialTabName: String? = null,
     fixedNow: LocalDateTime? = null,
+    // From a notification or widget: a Section name or "ADD".
+    openTarget: String? = null,
+    openNonce: Int = 0,
 ) {
     val data by repo.data.collectAsState()
     val settings = data.settings
@@ -138,21 +144,32 @@ fun PocketApp(
     var tabName by rememberSaveable { mutableStateOf(if (startsInMoney) initialTabName!! else Tab.HOME.name) }
     val tab = runCatching { Tab.valueOf(tabName) }.getOrDefault(Tab.HOME)
     var worshipDest by rememberSaveable { mutableStateOf(WorshipDest.MAIN) }
-    // Inside Sections: a PlanKind list, "settings", or null for the grid.
+    // Inside Sections: a PlanKind, "gym", "review", "settings", or null for the grid.
     var sectionsDest by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
+    val today = fixedNow?.toLocalDate() ?: LocalDate.now()
+    LaunchedEffect(openNonce) {
+        if (openNonce == 0 || openTarget == null) return@LaunchedEffect
+        if (openTarget == "ADD") showAddSheet = true
+        else if (Section.entries.any { it.name == openTarget }) { sectionName = openTarget; worshipDest = WorshipDest.MAIN }
+    }
     var editingItem by remember { mutableStateOf<PlanItem?>(null) }
+    var workItemId by rememberSaveable { mutableStateOf<String?>(null) }
     fun openMoney(t: Tab) { tabName = t.name; sectionName = Section.MONEY.name }
     fun openWorship(d: WorshipDest) { worshipDest = d; sectionName = Section.WORSHIP.name }
     fun openSection(target: Section) {
         // Tapping the current section again goes back to its first screen.
         if (target == section && target == Section.MONEY) tabName = Tab.HOME.name
         if (target == Section.WORSHIP) worshipDest = WorshipDest.MAIN
-        if (target == Section.SECTIONS) sectionsDest = null
+        if (target == Section.SECTIONS) { sectionsDest = null; workItemId = null }
         sectionName = target.name
     }
-    fun newItem(kind: String) {
-        editingItem = PlanItem(title = "", kind = kind, epochDay = (fixedNow?.toLocalDate() ?: LocalDate.now()).toEpochDay())
+    fun openItem(item: PlanItem) {
+        if (item.kind != PlanKind.WORK) { editingItem = item; return }
+        workItemId = item.id; sectionsDest = PlanKind.WORK; sectionName = Section.SECTIONS.name
+    }
+    fun newItem(kind: String, courseId: String? = null) {
+        editingItem = PlanItem(title = "", kind = kind, courseId = courseId, epochDay = (fixedNow?.toLocalDate() ?: LocalDate.now()).toEpochDay())
     }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     var lastOverlay by remember { mutableStateOf<Overlay?>(null) }
@@ -172,6 +189,14 @@ fun PocketApp(
                 mode = if (initialAddType == TxType.EXPENSE) null else "manual",
             )
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (repo.restoredFromBackup) snackbarHostState.showSnackbar(
+            loc(lang, "The data file was damaged, so the last good copy was restored.",
+                "ملف البيانات كان فيه مشكلة، فرجّعنا آخر نسخة سليمة."),
+            withDismissAction = true, duration = SnackbarDuration.Indefinite,
+        )
     }
 
     fun showMessage(message: String) {
@@ -359,7 +384,7 @@ fun PocketApp(
                                     onOpenQuran = { openWorship(WorshipDest.QURAN) },
                                     onOpenMoney = { openMoney(Tab.HOME) },
                                     onAddItem = { newItem(PlanKind.WORK) },
-                                    onEditItem = { editingItem = it },
+                                    onEditItem = { openItem(it) },
                                     fixedNow = fixedNow,
                                 )
                                 Section.WORSHIP -> WorshipSection(repo, lang, worshipDest, { worshipDest = it }, fixedNow)
@@ -369,13 +394,20 @@ fun PocketApp(
                                         onMoney = { openMoney(Tab.HOME) },
                                         onWorship = { openWorship(WorshipDest.MAIN) },
                                         onPlan = { sectionsDest = it },
+                                        onReview = { sectionsDest = "review" },
                                         onReports = { openMoney(Tab.REPORTS) },
                                         onSettings = { sectionsDest = "settings" },
                                         fixedNow = fixedNow,
                                     )
                                     "settings" -> SettingsScreen(repo, lang) { sectionsDest = null }
+                                    "review" -> ReviewScreen(repo, lang, today) { sectionsDest = null }
+                                    "gym" -> GymSection(repo, lang, today) { sectionsDest = null }
+                                    PlanKind.WORK -> WorkSection(repo, lang, today, workItemId, { workItemId = it },
+                                        onBack = { sectionsDest = null }, onAdd = { newItem(PlanKind.WORK) }, onEditItem = { editingItem = it })
+                                    PlanKind.STUDY -> StudySection(repo, lang, today, onBack = { sectionsDest = null },
+                                        onAddSession = { newItem(PlanKind.STUDY, it) }, onEditItem = { editingItem = it })
                                     else -> PlanListScreen(
-                                        repo, lang, dest, fixedNow?.toLocalDate() ?: LocalDate.now(),
+                                        repo, lang, dest, today,
                                         onBack = { sectionsDest = null }, onAdd = { newItem(dest) },
                                         onEdit = { editingItem = it },
                                     )
@@ -424,6 +456,19 @@ fun PocketApp(
                     },
                     onPlan = { kind -> showAddSheet = false; newItem(kind) },
                     onWird = { showAddSheet = false; openWorship(WorshipDest.QURAN) },
+                    parse = { QuickSentence.parse(it, LocalDateTime.now(), repo.data.value.life) },
+                    onSentence = { r ->
+                        showAddSheet = false
+                        val day = LocalDate.now().toEpochDay()
+                        repo.updateLife { start -> r.parts.fold(start) { l, p -> when (p) {
+                            is QuickPart.Task -> l.withItem(p.item)
+                            is QuickPart.Studied -> l.copy(focus = l.focus + FocusLog(epochDay = p.epochDay, minutes = p.minutes, kind = PlanKind.STUDY))
+                            is QuickPart.Wird -> l.withWird(day, p.pages)
+                            is QuickPart.Prayed -> l.withPrayer(day, p.prayer, p.status)
+                        } } }
+                        if (r.moneyText.isNotBlank()) overlay = Overlay.Add(TxType.EXPENSE, sentence = r.moneyText, sentenceSource = "nl")
+                        else showMessage(S.t("saved_tx", lang))
+                    },
                 )
                 editingItem?.let { item ->
                     key(item.id) {

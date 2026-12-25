@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.MenuBook
@@ -27,7 +28,15 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -35,6 +44,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +56,10 @@ import androidx.compose.ui.unit.dp
 import com.pocketledger.data.Digits
 import com.pocketledger.data.PlanKind
 import com.pocketledger.data.Prayer
+import com.pocketledger.data.PrayerStatus
 import com.pocketledger.data.PrayerTimes
+import com.pocketledger.data.QuickPart
+import com.pocketledger.data.QuickResult
 import com.pocketledger.data.Repository
 import com.pocketledger.data.TxType
 import com.pocketledger.data.Usage
@@ -54,7 +70,7 @@ import java.time.LocalDateTime
 internal fun SectionsScreen(
     repo: Repository, lang: String,
     onMoney: () -> Unit, onWorship: () -> Unit, onPlan: (String) -> Unit,
-    onReports: () -> Unit, onSettings: () -> Unit, fixedNow: LocalDateTime? = null,
+    onReview: () -> Unit, onReports: () -> Unit, onSettings: () -> Unit, fixedNow: LocalDateTime? = null,
 ) {
     val data by repo.data.collectAsState()
     val now by rememberNow(fixedNow)
@@ -88,9 +104,12 @@ internal fun SectionsScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
-                SectionCard(Icons.Filled.FitnessCenter, neutralTone(), loc(lang, "Gym", "الجيم"),
-                    loc(lang, "Coming later", "بعدين"), Modifier.weight(1f), null)
-                Spacer(Modifier.weight(1f))
+                SectionCard(Icons.Filled.FitnessCenter, gymTone(), loc(lang, "Gym", "الجيم"),
+                    data.life.gym.live.filter { it.finishedAt != null }.maxByOrNull { it.startedAt }?.let {
+                        loc(lang, "Last ", "آخر مرة ") + shortDate(java.time.LocalDate.ofEpochDay(it.epochDay), lang) }
+                        ?: loc(lang, "Programs and sets", "برامج ومجموعات"), Modifier.weight(1f)) { onPlan("gym") }
+                SectionCard(Icons.Filled.DateRange, neutralTone(), loc(lang, "Your week", "أسبوعك"),
+                    loc(lang, "Seven days at a glance", "آخر سبع أيام"), Modifier.weight(1f), onReview)
             }
         }
         item {
@@ -128,11 +147,15 @@ private fun SectionCard(
 /** What the centre + offers outside the Money section. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AddSheet(lang: String, onDismiss: () -> Unit, onMoney: (String) -> Unit, onPlan: (String) -> Unit, onWird: () -> Unit) {
+internal fun AddSheet(
+    lang: String, onDismiss: () -> Unit, onMoney: (String) -> Unit, onPlan: (String) -> Unit, onWird: () -> Unit,
+    parse: (String) -> QuickResult, onSentence: (QuickResult) -> Unit,
+) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.background) {
-        Column(Modifier.padding(horizontal = Tokens.spaceL).padding(bottom = Tokens.spaceXl).navigationBarsPadding(),
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Tokens.spaceL).padding(bottom = Tokens.spaceXl).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
             Text(S.t("add", lang), style = MaterialTheme.typography.headlineSmall)
+            SentenceBox(lang, parse, onSentence)
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
                 AddTile(Icons.Filled.RemoveCircle, moneyTone(), S.t("expense", lang), Modifier.weight(1f)) { onMoney(TxType.EXPENSE) }
                 AddTile(Icons.Filled.AddCircle, moneyTone(), S.t("income", lang), Modifier.weight(1f)) { onMoney(TxType.INCOME) }
@@ -145,6 +168,41 @@ internal fun AddSheet(lang: String, onDismiss: () -> Unit, onMoney: (String) -> 
             }
         }
     }
+}
+
+/** Type it like you say it; every part is shown before anything is saved. */
+@Composable
+private fun SentenceBox(lang: String, parse: (String) -> QuickResult, onSave: (QuickResult) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var removed by rememberSaveable { mutableStateOf(setOf<Int>()) }
+    val result = remember(text) { parse(text) }
+    val today = java.time.LocalDate.now()
+    OutlinedTextField(text, { text = it; removed = emptySet() }, modifier = Modifier.fillMaxWidth(), maxLines = 4,
+        label = { Text(loc(lang, "Type it like you say it", "اكتبها زي ما بتقولها")) },
+        placeholder = { Text(loc(lang, "paid 85 for coffee, remind me to call Ali tomorrow at 10", "دفعت ٨٥ قهوة، وفكرني أكلم علي بكرة الساعة ١٠")) })
+    if (text.isBlank()) return
+    val kept = result.parts.filterIndexed { i, _ -> i !in removed }
+    result.parts.forEachIndexed { i, p -> if (i !in removed) {
+        val (tone, icon) = when (p) {
+            is QuickPart.Task -> planTone(p.item.kind) to planIcon(p.item.kind)
+            is QuickPart.Studied -> studyTone() to Icons.Filled.School
+            is QuickPart.Wird -> prayTone() to Icons.Filled.MenuBook
+            is QuickPart.Prayed -> prayTone() to Icons.Filled.NightsStay
+        }
+        val (title, sub) = when (p) {
+            is QuickPart.Task -> p.item.title to planSubtitle(p.item, lang, withDate = true, today = today)
+            is QuickPart.Studied -> loc(lang, "Studied", "ذاكرت") to minutesText(p.minutes, lang)
+            is QuickPart.Wird -> loc(lang, "Quran wird", "ورد القرآن") to Digits.pages(p.pages, lang)
+            is QuickPart.Prayed -> Prayer.name(p.prayer, today, lang) to PrayerStatus.name(p.status, lang)
+        }
+        GroupCard { LifeRow(icon, tone, title, sub) { IconButton(onClick = { removed = removed + i }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = loc(lang, "Remove: $title", "شيل: $title")) } } }
+    } }
+    if (result.moneyText.isNotBlank()) GroupCard { LifeRow(Icons.Filled.AccountBalanceWallet, moneyTone(), result.moneyText,
+        loc(lang, "Money: you check it on the next screen", "فلوس: هتراجعها في الشاشة الجاية")) }
+    Button(onClick = { onSave(result.copy(parts = kept)) }, enabled = kept.isNotEmpty() || result.moneyText.isNotBlank(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (result.moneyText.isNotBlank()) S.t("next", lang) else S.t("save", lang)) }
 }
 
 @Composable

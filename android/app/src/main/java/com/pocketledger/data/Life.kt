@@ -91,6 +91,11 @@ data class PlanItem(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val deleted: Boolean = false,
+    val steps: List<Step> = emptyList(),
+    val note: String = "",
+    val ticket: String = "",      // e.g. a Jira key, typed by hand
+    val waitingOn: String = "",   // not blank = blocked on someone or something
+    val courseId: String? = null,
 ) { val done: Boolean get() = doneAt != null }
 
 data class LifeData(
@@ -101,6 +106,17 @@ data class LifeData(
     val wirdTarget: Int = 5,
     val days: List<DayLog> = emptyList(),
     val plan: List<PlanItem> = emptyList(),
+    val courses: List<Course> = emptyList(),
+    val skills: List<Skill> = emptyList(),
+    val problems: List<Problem> = emptyList(),
+    val focus: List<FocusLog> = emptyList(),
+    val activeFocus: ActiveFocus? = null,
+    val gym: GymData = GymData(),
+    val workHours: Int = 6,         // hours a day for planned work
+    val studyGoalMin: Int = 360,    // study goal per week
+    val notifyPrayers: Set<String> = emptySet(),
+    val notifyPlan: Boolean = false,
+    val alertsAsked: Boolean = false, // the "turn on alerts" card was answered
 ) {
     fun day(epochDay: Long): DayLog = days.firstOrNull { it.epochDay == epochDay } ?: DayLog(epochDay)
     val livePlan: List<PlanItem> get() = plan.filter { !it.deleted }
@@ -147,6 +163,27 @@ data class LifeData(
         if (it.id != id) it else it.copy(
             doneAt = if (done) System.currentTimeMillis() else null, updatedAt = System.currentTimeMillis())
     })
+
+    val liveCourses: List<Course> get() = courses.filter { !it.deleted }
+    val liveSkills: List<Skill> get() = skills.filter { !it.deleted }
+    val liveProblems: List<Problem> get() = problems.filter { !it.deleted }
+
+    fun withCourse(c: Course): LifeData { val n = c.copy(updatedAt = System.currentTimeMillis())
+        return copy(courses = if (courses.any { it.id == c.id }) courses.map { if (it.id == c.id) n else it } else courses + n) }
+    fun withSkill(s: Skill): LifeData =
+        copy(skills = if (skills.any { it.id == s.id }) skills.map { if (it.id == s.id) s else it } else skills + s)
+    fun withProblem(p: Problem): LifeData { val n = p.copy(updatedAt = System.currentTimeMillis())
+        return copy(problems = if (problems.any { it.id == p.id }) problems.map { if (it.id == p.id) n else it } else problems + n) }
+
+    fun focusMinutes(kind: String, days: LongRange): Int = focus.filter { it.kind == kind && it.epochDay in days }.sumOf { it.minutes }
+
+    /** Stop the timer and log the time, if it ran for at least a minute. */
+    fun finishFocus(now: Long, epochDay: Long): LifeData {
+        val f = activeFocus ?: return this
+        val min = f.minutesToLog(now)
+        return copy(activeFocus = null,
+            focus = if (min < 1) focus else focus + FocusLog(epochDay = epochDay, minutes = min, kind = f.kind, refId = f.refId))
+    }
 
     fun withItemDeleted(id: String, deleted: Boolean = true): LifeData = copy(plan = plan.map {
         if (it.id != id) it else it.copy(deleted = deleted, updatedAt = System.currentTimeMillis())
@@ -472,7 +509,10 @@ object LifeCodec {
             .put("id", p.id).put("title", p.title).put("kind", p.kind)
             .put("epochDay", p.epochDay ?: JSONObject.NULL).put("minute", p.minute ?: JSONObject.NULL)
             .put("durationMin", p.durationMin ?: JSONObject.NULL).put("doneAt", p.doneAt ?: JSONObject.NULL)
-            .put("createdAt", p.createdAt).put("updatedAt", p.updatedAt).put("deleted", p.deleted)) } })
+            .put("createdAt", p.createdAt).put("updatedAt", p.updatedAt).put("deleted", p.deleted)
+            .put("steps", MoreCodec.steps(p.steps)).put("note", p.note).put("ticket", p.ticket)
+            .put("waitingOn", p.waitingOn).put("courseId", p.courseId ?: JSONObject.NULL)) } })
+        MoreCodec.encode(l, this)
     }
 
     private fun JSONArray?.objs(): List<JSONObject> =
@@ -484,7 +524,7 @@ object LifeCodec {
     fun decode(o: JSONObject?): LifeData {
         if (o == null) return LifeData()
         val adjust = o.optJSONObject("prayerAdjust")
-        return LifeData(
+        return MoreCodec.decode(LifeData(
             cityKey = Cities.of(o.optString("cityKey")).key,
             prayerAdjust = adjust.keyList().filter { it in Prayer.all }.associateWith { adjust!!.optInt(it) }
                 .filterValues { it != 0 },
@@ -510,8 +550,11 @@ object LifeCodec {
                     epochDay = p.longOrNull("epochDay"), minute = p.intOrNull("minute")?.coerceIn(0, 1439),
                     durationMin = p.intOrNull("durationMin"), doneAt = p.longOrNull("doneAt"),
                     createdAt = p.optLong("createdAt"), updatedAt = p.optLong("updatedAt"),
-                    deleted = p.optBoolean("deleted"))
+                    deleted = p.optBoolean("deleted"),
+                    steps = MoreCodec.stepsOf(p), note = p.optString("note"), ticket = p.optString("ticket"),
+                    waitingOn = p.optString("waitingOn"),
+                    courseId = if (p.isNull("courseId")) null else p.optString("courseId").ifBlank { null })
             },
-        )
+        ), o)
     }
 }

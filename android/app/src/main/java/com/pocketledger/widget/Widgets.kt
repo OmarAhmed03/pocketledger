@@ -8,20 +8,27 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.widget.RemoteViews
 import android.widget.Toast
 import com.pocketledger.MainActivity
 import com.pocketledger.R
 import com.pocketledger.data.AppData
+import com.pocketledger.data.Digits
 import com.pocketledger.data.Fx
 import com.pocketledger.data.Period
+import com.pocketledger.data.Prayer
+import com.pocketledger.data.PrayerTimes
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Reports
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
 import com.pocketledger.data.Usage
+import com.pocketledger.notify.AlarmCenter
 import com.pocketledger.ui.S
 import com.pocketledger.ui.fmtMoney
+import java.time.Duration
+import java.time.LocalDateTime
 import java.util.Locale
 import kotlin.math.abs
 
@@ -33,7 +40,7 @@ import kotlin.math.abs
 
 fun updateAllWidgets(ctx: Context) {
     val mgr = AppWidgetManager.getInstance(ctx)
-    listOf(BalanceWidget::class.java, QuickAddWidget::class.java, BudgetWidget::class.java)
+    listOf(BalanceWidget::class.java, QuickAddWidget::class.java, BudgetWidget::class.java, TodayWidget::class.java)
         .forEach { cls ->
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, cls))
             if (ids.isNotEmpty()) {
@@ -45,6 +52,10 @@ fun updateAllWidgets(ctx: Context) {
             }
         }
 }
+
+fun hasTodayWidget(ctx: Context): Boolean = runCatching {
+    AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, TodayWidget::class.java)).isNotEmpty()
+}.getOrDefault(false)
 
 private fun langOf(data: AppData): String = when (data.settings.language) {
     "ar" -> "ar"
@@ -215,7 +226,41 @@ class QuickAddReceiver : BroadcastReceiver() {
                 "-" + fmtMoney(cents, Fx.accountCurrency(data, accountId), lang),
             Toast.LENGTH_SHORT,
         ).show()
+        // The process may be stopped right after this returns.
+        repo.flush()
         updateAllWidgets(ctx)
+    }
+}
+
+/** 4) Today: next prayer with a live countdown, and the next thing planned. */
+class TodayWidget : AppWidgetProvider() {
+    override fun onEnabled(ctx: Context) { AlarmCenter.sync(ctx.applicationContext) }
+
+    override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val data = Repository.snapshot(ctx)
+        val lang = langOf(data)
+        val now = LocalDateTime.now()
+        val next = PrayerTimes.next(data.life, now)
+        val at = next.date.atStartOfDay().plusMinutes(next.minute.toLong())
+        val left = Duration.between(now, at).toMillis()
+        val minute = now.hour * 60 + now.minute
+        val item = data.life.livePlan.filter { !it.done && it.epochDay == now.toLocalDate().toEpochDay() }
+            .sortedBy { it.minute ?: 1440 }.firstOrNull { (it.minute ?: 1440) >= minute }
+        ids.forEach { id ->
+            val v = RemoteViews(ctx.packageName, R.layout.widget_today)
+            v.setTextViewText(R.id.tPrayer, "${Prayer.name(next.prayer, next.date, lang)} ${Digits.time(next.minute, lang)}")
+            v.setTextViewText(R.id.tLeftLabel, if (lang == "ar") "بعد" else "in")
+            v.setChronometerCountDown(R.id.tLeft, true)
+            v.setChronometer(R.id.tLeft, SystemClock.elapsedRealtime() + left, null, true)
+            v.setTextViewText(R.id.tNext, when {
+                item == null -> if (lang == "ar") "مفيش حاجة تانية النهاردة" else "Nothing else planned today"
+                item.minute != null -> "${Digits.time(item.minute, lang)} · ${item.title}"
+                else -> item.title
+            })
+            v.setOnClickPendingIntent(R.id.tRoot, openAppIntent(ctx, "today") { putExtra("open", "TODAY") })
+            v.setOnClickPendingIntent(R.id.tAdd, openAppIntent(ctx, "add-any") { putExtra("open", "ADD") })
+            mgr.updateAppWidget(id, v)
+        }
     }
 }
 
