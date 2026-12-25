@@ -101,7 +101,7 @@ signed with the debug key for local testing. Never commit a keystore.
 ## Releases
 
 Releases are published on the
-[Releases page](https://github.com/OmarAhmed03/pocketledger/releases) with a
+[Releases page](../../releases) with a
 signed APK attached. The app can check for and install updates itself
 (Settings → Check for updates), or you can download the APK manually.
 

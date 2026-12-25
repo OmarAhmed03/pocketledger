@@ -29,8 +29,10 @@ sealed interface UpdateCheck {
 }
 
 object Updater {
+    // The repository's permanent id, so renaming it never breaks updates in
+    // copies that are already installed.
     const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/OmarAhmed03/pocketledger/releases/latest"
+        "https://api.github.com/repositories/1498644027/releases/latest"
 
     /** Numeric dotted-version compare: negative if [a] < [b], 0 if equal. */
     fun compareVersions(a: String, b: String): Int {
