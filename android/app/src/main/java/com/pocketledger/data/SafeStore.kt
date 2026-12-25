@@ -11,7 +11,7 @@ import java.io.FileOutputStream
  * - An unreadable document is set aside as ".damaged", never overwritten, and
  *   the backup is used instead.
  */
-class SafeStore(private val dir: File, private val name: String) {
+class SafeStore(private val dir: File?, private val name: String) {
     enum class Source { MAIN, BACKUP, NONE }
     data class Loaded<T>(val value: T?, val source: Source, val damaged: Boolean)
 

@@ -29,7 +29,8 @@ object LayoutAudit {
             val r = out.firstOrNull()
             if (r != null && !editable && n.size.width > 0) {
                 val ellipsis = r.layoutInput.overflow == TextOverflow.Ellipsis
-                if (r.hasVisualOverflow && !ellipsis) problems += "$screen: text cut off: \"${name(n)}\""
+                if (r.hasVisualOverflow && !ellipsis) problems += "$screen: text cut off: \"${name(n)}\" box ${r.size} text ${r.multiParagraph.width}x${r.multiParagraph.height} " +
+                    "lines ${r.lineCount} w=${r.didOverflowWidth} h=${r.didOverflowHeight} limits ${r.layoutInput.constraints}"
                 val visible = n.boundsInRoot.width
                 if (visible > 0 && n.size.width - visible > 2) problems += "$screen: text runs outside its box: \"${name(n)}\""
             }

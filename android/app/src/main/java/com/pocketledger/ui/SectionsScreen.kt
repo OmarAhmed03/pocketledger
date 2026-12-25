@@ -96,9 +96,9 @@ internal fun SectionsScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
-                SectionCard(Icons.Filled.Work, workTone(), planKindName(PlanKind.WORK, lang), openCount(PlanKind.WORK),
+                SectionCard(Icons.Filled.Work, workTone(), loc(lang, "Work", "الشغل"), openCount(PlanKind.WORK),
                     Modifier.weight(1f)) { onPlan(PlanKind.WORK) }
-                SectionCard(Icons.Filled.School, studyTone(), planKindName(PlanKind.STUDY, lang), openCount(PlanKind.STUDY),
+                SectionCard(Icons.Filled.School, studyTone(), loc(lang, "Study", "الدراسة"), openCount(PlanKind.STUDY),
                     Modifier.weight(1f)) { onPlan(PlanKind.STUDY) }
             }
         }

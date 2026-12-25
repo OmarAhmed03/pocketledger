@@ -94,9 +94,9 @@ class E2eTest {
         val label = com.pocketledger.ui.longDate(yesterday, "en")
         scrollTo(hasContentDescription(label, substring = true))
         rule.onNode(hasContentDescription(label, substring = true)).performClick(); rule.waitForIdle()
-        scrollTo(hasText("Fajr")); tap("Fajr"); tap("On time")
+        scrollTo(hasText("Fajr")); tap("Fajr"); rule.onNode(hasTextExactly("On time") and hasClickAction()).performClick(); rule.waitForIdle()
         assertEquals(PrayerStatus.ON_TIME, life.day(day - 1).prayers[Prayer.FAJR])
-        tap("Fajr"); tap("On time")
+        tap("Fajr"); rule.onNode(hasTextExactly("On time") and hasClickAction()).performClick(); rule.waitForIdle()
         assertNull(life.day(day - 1).prayers[Prayer.FAJR])
     }
 
