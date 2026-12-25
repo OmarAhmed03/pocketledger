@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * Finds what a person would call broken: text cut off by its box, text pushed
@@ -21,6 +22,8 @@ object LayoutAudit {
         val text = r.layoutInput.text.text
         if (text.isBlank()) return null
         val last = r.lineCount - 1
+        // Lines dropped or cut below the box. A long title shortened with "…" is fine; a short label is not.
+        if (r.didOverflowHeight) return if (r.layoutInput.overflow == TextOverflow.Ellipsis && text.length > 24) null else "text cut off"
         if ((0..last).any { r.getLineRight(it) - r.getLineLeft(it) > r.size.width + 1.5f }) return "line wider than its box"
         if (r.multiParagraph.height > r.size.height + 1.5f) return "text taller than its box"
         if (r.isLineEllipsized(last)) return if (text.length <= 24) "short label shortened" else null
@@ -30,6 +33,17 @@ object LayoutAudit {
             if (end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()) return "word split across lines"
         }
         return null
+    }
+
+    /** Raw measurements of every text on screen, for when a check needs explaining. */
+    fun dump(rule: ComposeTestRule): String = buildString {
+        fun walk(n: SemanticsNode) {
+            val out = mutableListOf<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
+            out.firstOrNull()?.let { appendLine("\"${it.layoutInput.text}\" node ${n.size} box ${it.size} text ${it.multiParagraph.width}x${it.multiParagraph.height} lines ${it.lineCount} h=${it.didOverflowHeight} limits ${it.layoutInput.constraints}") }
+            n.children.forEach(::walk)
+        }
+        rule.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach(::walk)
     }
 
     fun run(rule: ComposeTestRule, screen: String): Set<String> {

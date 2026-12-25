@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -334,7 +335,9 @@ private fun Legend(status: String, label: String) {
 @Composable
 private fun WeekGrid(life: LifeData, today: LocalDate, selected: Int, lang: String, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth()) {
-        Column(Modifier.width(58.dp).padding(top = 32.dp)) {
+        // Prayer names grow with the text size, so their column does too.
+        val names = 58.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
+        Column(Modifier.width(names).padding(top = 32.dp)) {
             Prayer.all.forEach { key ->
                 Box(Modifier.height(30.dp), contentAlignment = Alignment.CenterStart) {
                     // "Dhuhr" rather than Jumu'ah: the row covers the whole week.
@@ -685,9 +688,11 @@ private fun AlertSettings(repo: Repository, life: LifeData, today: LocalDate, la
                     else turnOn { it.copy(notifyPrayers = it.notifyPrayers + key) } }, { Text(Prayer.name(key, today, lang)) })
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(life.notifyPlan, role = Role.Switch,
+            onValueChange = { v -> if (v) turnOn { it.copy(notifyPlan = true) } else repo.updateLife { it.copy(notifyPlan = false) } }),
+            verticalAlignment = Alignment.CenterVertically) {
             Text(loc(lang, "10 minutes before tasks and sessions", "قبل المهام والجلسات بعشر دقايق"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            androidx.compose.material3.Switch(life.notifyPlan, { v -> if (v) turnOn { it.copy(notifyPlan = true) } else repo.updateLife { it.copy(notifyPlan = false) } })
+            androidx.compose.material3.Switch(life.notifyPlan, onCheckedChange = null)
         }
         if (blocked) Text(loc(lang, "Notifications are off for this app. Allow them in Android settings.", "الإشعارات مقفولة للتطبيق. افتحها من إعدادات أندرويد."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)

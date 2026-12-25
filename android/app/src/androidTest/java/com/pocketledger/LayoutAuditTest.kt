@@ -29,7 +29,7 @@ class LayoutAuditTest {
             }
         }
         val found = LayoutAudit.run(rule, "t").joinToString("\n")
-        listOf("One line that", "Several words", "Settings", "small button").forEach { assertTrue("missed: $it in\n$found", it in found) }
+        listOf("One line that", "Several words", "Settings", "small button").forEach { assertTrue("missed: $it in\n$found\n${LayoutAudit.dump(rule)}", it in found) }
     }
 
     @Test fun quietOnGoodLayouts() {
