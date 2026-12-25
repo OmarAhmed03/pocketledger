@@ -17,6 +17,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
+      # Test builds are signed with the runner's debug key. Keeping that key
+      # between runs lets a newer test APK install over an older one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Unit tests
         working-directory: android
         run: |
@@ -27,6 +33,12 @@ jobs:
         run: |
           set -o pipefail
           gradle :app:assembleDebug --no-daemon 2>&1 | tee -a ../build.log
+      # The shrunk release build must keep compiling too (signed with the debug key here).
+      - name: Build release APK
+        working-directory: android
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon 2>&1 | tee -a ../build.log
       # Surface compiler errors and failing tests as annotations so they show
       # up on the run summary (and through the checks API) without digging
       # through logs.
@@ -67,4 +79,47 @@ jobs:
         with:
           name: screenshots
           path: android/app/src/test/snapshots/images/*.png
+          if-no-files-found: warn
+
+  # Taps through the installed app on an emulator and checks every screen for
+  # cut-off text, in Arabic and English, with normal and large text.
+  e2e:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: End-to-end tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          working-directory: android
+          script: bash -c "set -o pipefail; gradle :app:connectedDebugAndroidTest -Pe2e --no-daemon 2>&1 | tee ../build.log"
+      - name: Report failures
+        if: failure()
+        run: .github/scripts/report-failures.sh build.log android/app/build/outputs/androidTest-results/connected
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report-${{ matrix.api }}
+          path: android/app/build/reports/androidTests/connected
           if-no-files-found: warn

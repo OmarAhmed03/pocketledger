@@ -100,7 +100,7 @@ fun UpdateSection(lang: String, currentVersion: String) {
         }
         runCatching {
             val uri = FileProvider.getUriForFile(
-                context, "com.pocketledger.fileprovider", file,
+                context, "${context.packageName}.fileprovider", file,
             )
             context.startActivity(
                 Intent(Intent.ACTION_VIEW).apply {

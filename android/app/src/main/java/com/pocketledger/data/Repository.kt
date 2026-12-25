@@ -5,24 +5,34 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.time.LocalDate
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.random.Random
 
 /**
  * Standalone local store. Everything lives in one JSON file in the app's
- * private storage — no account, no server, no network. Writes are atomic
- * (tmp + rename). State is exposed as a StateFlow for Compose.
+ * private storage — no account, no server, no network. [SafeStore] keeps it
+ * safe on disk. State is exposed as a StateFlow for Compose.
  */
 class Repository private constructor(private val ctx: Context) {
-    private val file = File(ctx.filesDir, "pocketledger-v2.json")
+    private val store = SafeStore(ctx.filesDir, FILE_NAME)
+    /** True when this start had to fall back to the last good copy of the data. */
+    var restoredFromBackup = false
+        private set
+    // Saving happens off the UI thread, newest state only: ten quick taps are one or two writes.
+    private val saver = Executors.newSingleThreadExecutor { r -> Thread(r, "ledger-saver") }
+    private val pending = AtomicReference<AppData?>(null)
     private val _data = MutableStateFlow(loadInitial())
     val data: StateFlow<AppData> = _data
 
     private fun loadInitial(): AppData {
-        val existing = readFile()
+        val loaded = store.load { JsonCodec.decode(JSONObject(it)) }
+        restoredFromBackup = loaded.source == SafeStore.Source.BACKUP
+        val existing = loaded.value
         if (existing != null) return ensurePresets(existing)
         // First run of v2: migrate v1 SharedPreferences transactions if present.
         val migrated = migrateV1()
@@ -32,7 +42,7 @@ class Repository private constructor(private val ctx: Context) {
             budgets = migrated?.second?.let { if (it > 0) listOf(Budget(amountCents = it)) else emptyList() } ?: emptyList(),
             settings = Settings(currency = migrated?.third ?: "EGP"),
         )
-        persist(base)
+        store.save(JsonCodec.encode(base).toString())
         return base
     }
 
@@ -78,23 +88,26 @@ class Repository private constructor(private val ctx: Context) {
         } catch (e: Exception) { null }
     }
 
-    private fun readFile(): AppData? = try {
-        if (!file.exists()) null else JsonCodec.decode(JSONObject(file.readText()))
-    } catch (e: Exception) { null }
+    private fun writePending() {
+        val next = pending.getAndSet(null) ?: return
+        val saved = runCatching { store.save(JsonCodec.encode(next).toString()) }.isSuccess
+        // Disk full or similar: keep it queued so the next change or flush tries again.
+        if (!saved) pending.compareAndSet(null, next)
+        else WidgetBridge.refresh(ctx)
+    }
 
-    @Synchronized
-    private fun persist(d: AppData) {
-        val tmp = File(ctx.filesDir, "pocketledger-v2.json.tmp")
-        tmp.writeText(JsonCodec.encode(d).toString())
-        if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+    /** Wait until everything is on disk. Called when the app leaves the screen. */
+    fun flush() {
+        runCatching { saver.submit { writePending() }.get(5, TimeUnit.SECONDS) }
     }
 
     @Synchronized
     fun update(transform: (AppData) -> AppData) {
         val next = transform(_data.value)
+        if (next == _data.value) return
         _data.value = next
-        persist(next)
-        WidgetBridge.refresh(ctx)
+        pending.set(next)
+        saver.execute { writePending() }
     }
 
     // ---- Transactions ----
@@ -282,6 +295,9 @@ class Repository private constructor(private val ctx: Context) {
 
     fun updateSettings(s: Settings) = update { it.copy(settings = s) }
 
+    // ---- Worship and the day plan ----
+    fun updateLife(change: (LifeData) -> LifeData) = update { it.copy(life = change(it.life)) }
+
     // ---- Accounts across apps and currencies ----
     /** Save exchange rates (main-currency units per unit), fetched or typed in. */
     fun setRates(rates: Map<String, Double>, source: String) = update { d ->
@@ -341,8 +357,10 @@ class Repository private constructor(private val ctx: Context) {
     // ---- Backup / sample data ----
     fun exportJson(): String = JsonCodec.encode(_data.value).toString(2)
     fun importJson(text: String): Boolean = try {
-        val decoded = ensurePresets(JsonCodec.decode(JSONObject(text)))
-        update { decoded }
+        val json = JSONObject(text)
+        val decoded = ensurePresets(JsonCodec.decode(json))
+        // Backups from before 0.3.0 hold money only: keep the worship log and plan already here.
+        update { current -> if (json.has("life")) decoded else decoded.copy(life = current.life) }
         true
     } catch (e: Exception) { false }
 
@@ -407,25 +425,28 @@ class Repository private constructor(private val ctx: Context) {
             settings = d.settings.copy(sampleData = false))
     }
 
-    fun wipeAll() = update {
-        AppData(accounts = Presets.accounts(), categories = Presets.categories(),
-            settings = it.settings.copy(sampleData = false, onboarded = true))
+    fun wipeAll() {
+        update {
+            AppData(accounts = Presets.accounts(), categories = Presets.categories(),
+                settings = it.settings.copy(sampleData = false, onboarded = true))
+        }
+        // "Erase everything" includes the safety copies.
+        flush()
+        store.deleteCopies()
     }
 
     companion object {
+        private const val FILE_NAME = "pocketledger-v2.json"
         @Volatile private var instance: Repository? = null
         fun get(ctx: Context): Repository = instance ?: synchronized(this) {
             instance ?: Repository(ctx.applicationContext).also { instance = it }
         }
         /** Read-only snapshot for widgets (no singleton side effects beyond file read). */
         fun snapshot(ctx: Context): AppData {
-            val f = File(ctx.filesDir, "pocketledger-v2.json")
-            return try {
-                if (f.exists()) JsonCodec.decode(JSONObject(f.readText()))
-                else AppData(accounts = Presets.accounts(), categories = Presets.categories())
-            } catch (e: Exception) {
-                AppData(accounts = Presets.accounts(), categories = Presets.categories())
-            }
+            // The live state when the app is running, so widgets never show an older save.
+            instance?.let { return it.data.value }
+            return SafeStore(ctx.filesDir, FILE_NAME).peek { JsonCodec.decode(JSONObject(it)) }
+                ?: AppData(accounts = Presets.accounts(), categories = Presets.categories())
         }
     }
 }
@@ -439,6 +460,7 @@ object WidgetBridge {
 object JsonCodec {
     fun encode(d: AppData): JSONObject = JSONObject().apply {
         put("version", 3)
+        put("life", LifeCodec.encode(d.life))
         put("accounts", JSONArray().also { a -> d.accounts.forEach { a.put(JSONObject()
             .put("id", it.id).put("name", it.name).put("type", it.type).put("icon", it.icon)
             .put("colorHex", it.colorHex).put("openingBalanceCents", it.openingBalanceCents)
@@ -514,6 +536,7 @@ object JsonCodec {
     private fun JSONObject.longOrNull(k: String): Long? = if (isNull(k) || !has(k)) null else optLong(k)
 
     fun decode(o: JSONObject): AppData = AppData(
+        life = LifeCodec.decode(o.optJSONObject("life")),
         accounts = o.optJSONArray("accounts")?.objs()?.map { Account(it.optString("id"), it.optString("name"),
             it.optString("type", "cash"), it.optString("icon", "payments"), it.optString("colorHex", "#2E7D32"),
             it.optLong("openingBalanceCents"), it.optBoolean("archived"), it.optInt("sortOrder"),

@@ -1,14 +1,22 @@
-# PocketLedger
+# My Companion
 
-A standalone Android money tracker. No account, no tracking — your financial
-data stays on your phone, with optional cloud AI sentence input using your
-own API keys.
+A standalone Android app for the day: prayers and worship, tasks and study
+sessions, and the PocketLedger money tracker it grew from. No account, no
+tracking — your data stays on your phone, with optional cloud AI sentence
+input using your own API keys.
 
 Built for everyday use in Egypt: EGP by default, English and Arabic (full RTL),
 dark/light/system themes, and a smart categorizer that understands Egyptian
 merchants and dialect and learns from your corrections.
 
 ## Features
+
+- **Today** — one timeline anchored on the five prayers, with adhkar, Quran
+  wird, tasks and study sessions between them.
+- **Work and Study** — week load, problems log, courses, skills map, focus timer.
+- **Gym** — programs, sets and records.
+- **Worship** — on-device prayer times, prayer log, adhkar, tasbeeh, Quran
+  khatma plan, Hijri date. Nothing about it leaves the phone.
 
 - **Money across apps and currencies** — one-tap accounts for NBE, Telda,
   mobile wallets (Vodafone Cash…), Thndr, Kast and Bybit next to cash and your
@@ -80,6 +88,7 @@ cd android
 gradle :app:assembleDebug        # debug APK
 gradle :app:testDebugUnitTest    # unit tests
 gradle :app:assembleRelease      # release APK (R8-minified)
+gradle :app:connectedDebugAndroidTest -Pe2e  # end-to-end tests on an emulator
 gradle :app:recordPaparazziDebug -Pscreenshots   # render screen PNGs
 ```
 
@@ -95,7 +104,7 @@ signed with the debug key for local testing. Never commit a keystore.
 ## Releases
 
 Releases are published on the
-[Releases page](https://github.com/OmarAhmed03/pocketledger/releases) with a
+[Releases page](../../releases) with a
 signed APK attached. The app can check for and install updates itself
 (Settings → Check for updates), or you can download the APK manually.
 

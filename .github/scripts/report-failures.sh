@@ -22,14 +22,14 @@ python3 - "$results" <<'PY'
 import glob, sys, xml.etree.ElementTree as ET
 
 out = []
-for f in glob.glob(sys.argv[1] + '/*.xml'):
+for f in glob.glob(sys.argv[1] + '/**/*.xml', recursive=True):
     for tc in ET.parse(f).getroot().iter('testcase'):
         for fl in tc.findall('failure') + tc.findall('error'):
             trace = (fl.text or '').strip().splitlines()
             head = [l.strip() for l in trace[:8]]
             out.append(f"{tc.get('classname')}.{tc.get('name')}: "
-                       f"{(fl.get('message') or '')[:300]}\n    " + "\n    ".join(head))
+                       f"{(fl.get('message') or '')[:3000]}\n    " + "\n    ".join(head))
 if out:
-    msg = '\n'.join(out[:12]).replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+    msg = '\n'.join(out[:20]).replace('%', '%25').replace('\r', '').replace('\n', '%0A')
     print(f"::error title=Test failures::{msg}")
 PY
