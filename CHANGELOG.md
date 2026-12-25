@@ -14,8 +14,24 @@ it installs over earlier versions and keeps the ledger.
   on screen of recommended fasting days.
 - **Quran wird** — pages read today, khatma by juz, pages-a-day plan with the
   finish date, and the pace needed to finish before Ramadan.
-- **Tasks and study sessions** — with a day, a time and a length; undone ones
-  carry over to the next day.
+- **Tasks and study sessions** — with a day, a time, a length and an optional
+  repeat (every day, workdays, every week); undone ones carry over.
+- **Work** — today's load, a Sunday-to-Thursday week that suggests what to move
+  off a full day, steps, notes, ticket and "waiting on", and a searchable
+  problems log with what was tried and what fixed it.
+- **Study** — courses with lectures, steps, open questions and "needs review",
+  a weekly study goal, and a skills map where a higher level needs evidence.
+- **Focus timer** — for a task or course; keeps time with the app closed.
+- **Gym** — programs, sets that start from last time's weight, records.
+- **One sentence for several things** — "paid 85 for coffee, remind me to call
+  Ali tomorrow at 10, studied 45 minutes" (English or Egyptian Arabic, on the
+  phone). Every part is shown first; money still goes through its own preview.
+- **Alerts** — at prayer times (log it from the notification) and 10 minutes
+  before anything with a time. Off until switched on.
+- **Today widget** — next prayer with a live countdown, and the next task.
+- **Your week** — seven days on one screen.
+- **Safer, faster storage** — a damaged data file is set aside and the last
+  good copy restored, instead of starting empty. Saving no longer blocks taps.
 - **Navigation** — Today, Money, Worship, Sections. In Money, + is still a
   one-tap expense; elsewhere it offers everything you can add.
 - The JSON backup includes the new data; older backups still import.

@@ -13,6 +13,8 @@ merchants and dialect and learns from your corrections.
 
 - **Today** — one timeline anchored on the five prayers, with adhkar, Quran
   wird, tasks and study sessions between them.
+- **Work and Study** — week load, problems log, courses, skills map, focus timer.
+- **Gym** — programs, sets and records.
 - **Worship** — on-device prayer times, prayer log, adhkar, tasbeeh, Quran
   khatma plan, Hijri date. Nothing about it leaves the phone.
 
@@ -86,6 +88,7 @@ cd android
 gradle :app:assembleDebug        # debug APK
 gradle :app:testDebugUnitTest    # unit tests
 gradle :app:assembleRelease      # release APK (R8-minified)
+gradle :app:connectedDebugAndroidTest -Pe2e  # end-to-end tests on an emulator
 gradle :app:recordPaparazziDebug -Pscreenshots   # render screen PNGs
 ```
 

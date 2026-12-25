@@ -125,6 +125,10 @@ class LifeMoreTest {
         assertEquals(sunday.atTime(15, 20), a[1].at)
         assertTrue(Alerts.upcoming(LifeData(), now, cairo).isEmpty())
     }
+    @Test fun farAwayTaskStillGetsAnAlarm() {
+        val life = LifeData(notifyPlan = true).withItem(PlanItem(title = "Exam", epochDay = day + 9, minute = 540))
+        assertEquals(sunday.plusDays(9).atTime(8, 50), Alerts.upcoming(life, now, cairo).single().at)
+    }
     @Test fun dueSkipsOldAlertsAfterThePhoneWasOff() {
         val life = LifeData(notifyPrayers = Prayer.all.toSet())
         val asr = PrayerTimes.forDay(life, sunday, cairo).getValue(Prayer.ASR)

@@ -228,7 +228,10 @@ sealed interface Alert {
 object Alerts {
     const val LEAD_MIN = 10L
 
-    /** Everything due strictly after [after], up to two days ahead, soonest first. */
+    /**
+     * Everything due strictly after [after], soonest first. Prayers cover today and tomorrow;
+     * tasks have no limit, or one planned for next week would never get its alarm.
+     */
     fun upcoming(life: LifeData, after: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): List<Alert> = buildList {
         for (d in 0L..1L) {
             val date = after.toLocalDate().plusDays(d)
@@ -244,7 +247,7 @@ object Alerts {
         life.activeFocus?.let { f ->
             add(Alert.FocusEnd(java.time.Instant.ofEpochMilli(f.startedAt + f.targetMin * 60_000L).atZone(zone).toLocalDateTime(), f))
         }
-    }.filter { it.at.isAfter(after) && it.at.isBefore(after.plusDays(2)) }.sortedBy { it.at }
+    }.filter { it.at.isAfter(after) }.sortedBy { it.at }
 
     /** Alerts that came due in ([from], [to]]; a phone that was off skips anything older than half an hour. */
     fun due(life: LifeData, from: LocalDateTime, to: LocalDateTime, zone: ZoneId = ZoneId.systemDefault()): List<Alert> {
