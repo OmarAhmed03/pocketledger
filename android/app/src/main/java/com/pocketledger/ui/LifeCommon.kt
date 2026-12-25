@@ -211,11 +211,18 @@ internal fun CheckSquare(checked: Boolean, label: String, color: Color, onToggle
     }
 }
 
-/** The four ways to log a prayer. Tapping the chosen one clears it. */
+/** The four ways to log a prayer, two to a row so labels fit any width. Tapping the chosen one clears it. */
 @Composable
 internal fun PrayerStatusPicker(selected: String?, lang: String, onPick: (String?) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        PrayerStatus.all.forEach { key ->
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PrayerStatus.all.chunked(2).forEach { pair -> StatusRow(pair, selected, lang, onPick) }
+    }
+}
+
+@Composable
+private fun StatusRow(keys: List<String>, selected: String?, lang: String, onPick: (String?) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        keys.forEach { key ->
             val on = key == selected
             Box(
                 Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(Tokens.radiusS))

@@ -112,6 +112,7 @@ fun WorshipSection(
 // Main
 // ---------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorshipMain(repo: Repository, lang: String, now: LocalDateTime, onDest: (WorshipDest) -> Unit) {
     val data by repo.data.collectAsState()
@@ -173,7 +174,7 @@ private fun WorshipMain(repo: Repository, lang: String, now: LocalDateTime, onDe
             AppCard(Modifier.fillMaxWidth()) {
                 WeekGrid(life, today, daysBack, lang) { daysBack = it }
                 Spacer(Modifier.height(Tokens.spaceM))
-                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceL)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceL)) {
                     Legend(PrayerStatus.JAMAA, PrayerStatus.name(PrayerStatus.JAMAA, lang))
                     Legend(PrayerStatus.ON_TIME, PrayerStatus.name(PrayerStatus.ON_TIME, lang))
                     Legend(PrayerStatus.LATE, loc(lang, "Late or made up", "متأخرة أو قضاء"))

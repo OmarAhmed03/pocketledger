@@ -187,13 +187,13 @@ private fun NextPrayerHero(life: LifeData, now: LocalDateTime, lang: String, onC
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(20.dp)) {
-            Text(loc(lang, "Next prayer", "الصلاة الجاية"), style = MaterialTheme.typography.labelMedium, color = HeroSoft)
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text("${Prayer.name(next.prayer, next.date, lang)} ${Digits.time(next.minute, lang, marker = false)}",
-                    style = MaterialTheme.typography.displaySmall, modifier = Modifier.weight(1f))
-                Text(Digits.until(next.inMinutes, lang), style = MaterialTheme.typography.bodyMedium, color = HeroSoft,
-                    modifier = Modifier.padding(bottom = 6.dp))
+            Row {
+                Text(loc(lang, "Next prayer", "الصلاة الجاية"), style = MaterialTheme.typography.bodyMedium,
+                    color = HeroSoft, modifier = Modifier.weight(1f))
+                Text(Digits.until(next.inMinutes, lang), style = MaterialTheme.typography.bodyMedium, color = HeroSoft)
             }
+            Text("${Prayer.name(next.prayer, next.date, lang)} ${Digits.time(next.minute, lang, marker = false)}",
+                style = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(Tokens.spaceL))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Prayer.all.forEachIndexed { i, key ->

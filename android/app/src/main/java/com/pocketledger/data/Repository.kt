@@ -344,8 +344,10 @@ class Repository private constructor(private val ctx: Context) {
     // ---- Backup / sample data ----
     fun exportJson(): String = JsonCodec.encode(_data.value).toString(2)
     fun importJson(text: String): Boolean = try {
-        val decoded = ensurePresets(JsonCodec.decode(JSONObject(text)))
-        update { decoded }
+        val json = JSONObject(text)
+        val decoded = ensurePresets(JsonCodec.decode(json))
+        // Backups from before 0.3.0 hold money only: keep the worship log and plan already here.
+        update { current -> if (json.has("life")) decoded else decoded.copy(life = current.life) }
         true
     } catch (e: Exception) { false }
 
