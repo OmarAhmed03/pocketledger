@@ -17,6 +17,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
+      # Test builds are signed with the runner's debug key. Keeping that key
+      # between runs lets a newer test APK install over an older one.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Unit tests
         working-directory: android
         run: |

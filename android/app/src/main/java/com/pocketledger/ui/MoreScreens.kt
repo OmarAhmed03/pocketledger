@@ -1685,7 +1685,7 @@ private fun AddMoneyDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
+internal fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
     val data by repo.data.collectAsState()
     val settings = data.settings
     val context = LocalContext.current

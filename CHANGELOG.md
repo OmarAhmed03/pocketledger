@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 — unreleased
+
+PocketLedger grows into **My Companion**. Everything the money tracker did is
+now the Money section; the app opens on your day. Same app id, same data file:
+it installs over earlier versions and keeps the ledger.
+
+- **Today** — the day as one line anchored on the five prayers, with adhkar,
+  the Quran wird, tasks and study sessions between them, plus what you spent.
+- **Worship** — prayer times computed on the phone (Egyptian Survey Authority
+  angles, 12 cities, per-prayer adjustment), logging as in group / on time /
+  late / made up, the last 7 days, adhkar, tasbeeh, Hijri date and reminders
+  on screen of recommended fasting days.
+- **Quran wird** — pages read today, khatma by juz, pages-a-day plan with the
+  finish date, and the pace needed to finish before Ramadan.
+- **Tasks and study sessions** — with a day, a time and a length; undone ones
+  carry over to the next day.
+- **Navigation** — Today, Money, Worship, Sections. In Money, + is still a
+  one-tap expense; elsewhere it offers everything you can add.
+- The JSON backup includes the new data; older backups still import.
+- Test builds install next to the released app as "Companion Test".
+
 ## 0.2.0 — unreleased
 
 Track money across the apps and banks you actually use, in their own

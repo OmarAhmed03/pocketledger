@@ -282,6 +282,9 @@ class Repository private constructor(private val ctx: Context) {
 
     fun updateSettings(s: Settings) = update { it.copy(settings = s) }
 
+    // ---- Worship and the day plan ----
+    fun updateLife(change: (LifeData) -> LifeData) = update { it.copy(life = change(it.life)) }
+
     // ---- Accounts across apps and currencies ----
     /** Save exchange rates (main-currency units per unit), fetched or typed in. */
     fun setRates(rates: Map<String, Double>, source: String) = update { d ->
@@ -439,6 +442,7 @@ object WidgetBridge {
 object JsonCodec {
     fun encode(d: AppData): JSONObject = JSONObject().apply {
         put("version", 3)
+        put("life", LifeCodec.encode(d.life))
         put("accounts", JSONArray().also { a -> d.accounts.forEach { a.put(JSONObject()
             .put("id", it.id).put("name", it.name).put("type", it.type).put("icon", it.icon)
             .put("colorHex", it.colorHex).put("openingBalanceCents", it.openingBalanceCents)
@@ -514,6 +518,7 @@ object JsonCodec {
     private fun JSONObject.longOrNull(k: String): Long? = if (isNull(k) || !has(k)) null else optLong(k)
 
     fun decode(o: JSONObject): AppData = AppData(
+        life = LifeCodec.decode(o.optJSONObject("life")),
         accounts = o.optJSONArray("accounts")?.objs()?.map { Account(it.optString("id"), it.optString("name"),
             it.optString("type", "cash"), it.optString("icon", "payments"), it.optString("colorHex", "#2E7D32"),
             it.optLong("openingBalanceCents"), it.optBoolean("archived"), it.optInt("sortOrder"),

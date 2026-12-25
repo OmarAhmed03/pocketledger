@@ -13,8 +13,9 @@ android {
         applicationId = "com.pocketledger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.2.0"
+        versionCode = 7
+        versionName = "0.3.0"
+        manifestPlaceholders["appLabel"] = "My Companion"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -37,6 +38,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // Test builds install next to the released app, with their own data.
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["appLabel"] = "Companion Test"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

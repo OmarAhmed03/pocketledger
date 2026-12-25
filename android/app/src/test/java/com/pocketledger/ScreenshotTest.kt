@@ -84,7 +84,7 @@ class ScreenshotTest {
 
     @Test fun homeLight() {
         val repo = repo("light", "en")
-        snap("01-home-light") { PocketApp(repo) }
+        snap("01-home-light") { PocketApp(repo, initialTabName = "HOME") }
     }
 
     @Test fun transactionsLight() {
@@ -122,7 +122,7 @@ class ScreenshotTest {
 
     @Test fun homeDark() {
         val repo = repo("dark", "en")
-        snap("06-home-dark") { PocketApp(repo) }
+        snap("06-home-dark") { PocketApp(repo, initialTabName = "HOME") }
     }
 
     @Test fun reportsDark() {
@@ -146,6 +146,6 @@ class ScreenshotTest {
 
     @Test fun homeArabic() {
         val repo = repo("light", "ar")
-        snap("08-home-arabic") { PocketApp(repo) }
+        snap("08-home-arabic") { PocketApp(repo, initialTabName = "HOME") }
     }
 }

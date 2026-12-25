@@ -59,7 +59,7 @@ object Reminders {
                 if (lang == "ar") "مواعيد السداد" else "Payment due dates",
                 NotificationManager.IMPORTANCE_DEFAULT))
         }
-        val title = if (lang == "ar") "PocketLedger — مواعيد سداد" else "PocketLedger — payments due"
+        val title = if (lang == "ar") "مواعيد سداد" else "Payments due"
         val body = when {
             summary.overdueCount > 0 && lang == "ar" ->
                 "عندك ${summary.overdueCount} سداد متأخر و${summary.dueSoonCount} قرب معاده"

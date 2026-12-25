@@ -93,12 +93,12 @@ class ScreenshotTestMoney {
 
     @Test fun homeMoney() {
         val repo = repo("light", "en")
-        snap("10-home-money") { PocketApp(repo) }
+        snap("10-home-money") { PocketApp(repo, initialTabName = "HOME") }
     }
 
     @Test fun homeMoneyArabic() {
         val repo = repo("light", "ar")
-        snap("11-home-money-arabic") { PocketApp(repo) }
+        snap("11-home-money-arabic") { PocketApp(repo, initialTabName = "HOME") }
     }
 
     @Test fun transferToUsdAccount() {
