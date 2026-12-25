@@ -67,6 +67,19 @@ class LifeMoreTest {
             .forEach { q(it) }
     }
 
+    // ---- Repeating items ----
+    @Test fun repeatingItemsRollForward() {
+        val std = PlanItem(id = "a", title = "Stand-up", epochDay = day + 4, minute = 600, repeat = Repeat.WORKDAYS, steps = listOf(Step(text = "s", done = true)))
+        val l = LifeData(plan = listOf(std)).withItemDone("a", true, sunday)
+        val next = l.livePlan.single { !it.done }
+        assertEquals("Thursday to Sunday", day + 7, next.epochDay); assertEquals(600, next.minute); assertFalse(next.steps.single().done)
+        assertEquals("marking done twice adds one", 2, l.withItemDone("a", true, sunday).plan.size)
+        assertEquals("undo removes the next one", 1, l.withItemDone("a", false, sunday).plan.size)
+        // Missed for two weeks: the next one is not in the past.
+        assertEquals(sunday, Repeat.next(Repeat.WEEKLY, sunday.minusDays(21), sunday))
+        assertEquals(sunday.plusDays(1), Repeat.next(Repeat.DAILY, sunday, sunday)); assertNull(Repeat.next("", sunday, sunday))
+    }
+
     // ---- Work week ----
     private fun work(id: String, d: Long, min: Int, at: Int? = null) =
         PlanItem(id = id, title = id, epochDay = d, durationMin = min, minute = at)
@@ -160,7 +173,7 @@ class LifeMoreTest {
             gym = gym.withRoutine(Routine(name = "Legs", exerciseIds = listOf(ex))).withWorkout(Workout(epochDay = day, name = "Legs", sets = listOf(SetEntry(ex, 5, 100_000)), finishedAt = 9)))
             .withCourse(Course(title = "كورس", goal = "g", lessons = listOf(Lesson(title = "1", done = true, review = true, steps = listOf(Step(text = "s", done = true)), question = "؟"))))
             .withSkill(Skill(name = "RAG", current = 2, target = 4, evidence = "project")).withProblem(Problem(title = "p", itemId = "i", attempts = listOf(Attempt(text = "a", helped = true, epochDay = day)), closedAt = 5, cause = "c", fix = "f"))
-            .withItem(PlanItem(title = "t", steps = listOf(Step(text = "s")), note = "n", ticket = "DEMO-1", waitingOn = "IT", courseId = "c"))
+            .withItem(PlanItem(title = "t", steps = listOf(Step(text = "s")), note = "n", ticket = "DEMO-1", waitingOn = "IT", courseId = "c", repeat = Repeat.DAILY, fromId = "z"))
         assertEquals(life, LifeCodec.decode(JSONObject(LifeCodec.encode(life).toString())))
         assertEquals(LifeData(), LifeCodec.decode(JSONObject("{}")))
         // Wrong types in a hand-edited backup must not throw.

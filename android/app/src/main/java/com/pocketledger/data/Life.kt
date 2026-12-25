@@ -79,6 +79,22 @@ object PlanKind {
     val all = listOf(WORK, STUDY, OTHER)
 }
 
+object Repeat {
+    const val DAILY = "daily"; const val WORKDAYS = "workdays"; const val WEEKLY = "weekly"
+    val all = listOf(DAILY, WORKDAYS, WEEKLY)
+
+    /** The next day after [from] that is not already in the past. Workdays are Sunday to Thursday. */
+    fun next(repeat: String, from: LocalDate, today: LocalDate): LocalDate? {
+        if (repeat !in all) return null
+        var d = from
+        do {
+            d = d.plusDays(if (repeat == WEEKLY) 7 else 1)
+            while (repeat == WORKDAYS && (d.dayOfWeek == DayOfWeek.FRIDAY || d.dayOfWeek == DayOfWeek.SATURDAY)) d = d.plusDays(1)
+        } while (d.isBefore(today))
+        return d
+    }
+}
+
 /** A task, study session or appointment. */
 data class PlanItem(
     val id: String = UUID.randomUUID().toString(),
@@ -96,6 +112,8 @@ data class PlanItem(
     val ticket: String = "",      // e.g. a Jira key, typed by hand
     val waitingOn: String = "",   // not blank = blocked on someone or something
     val courseId: String? = null,
+    val repeat: String = "",      // one of Repeat, blank = once
+    val fromId: String? = null,   // the finished item this one repeats
 ) { val done: Boolean get() = doneAt != null }
 
 data class LifeData(
@@ -159,10 +177,17 @@ data class LifeData(
         return copy(plan = if (plan.any { it.id == item.id }) plan.map { if (it.id == item.id) next else it } else plan + next)
     }
 
-    fun withItemDone(id: String, done: Boolean): LifeData = copy(plan = plan.map {
-        if (it.id != id) it else it.copy(
-            doneAt = if (done) System.currentTimeMillis() else null, updatedAt = System.currentTimeMillis())
-    })
+    /** Finishing a repeating item adds its next one; taking that back removes it again. */
+    fun withItemDone(id: String, done: Boolean, today: LocalDate = LocalDate.now()): LifeData {
+        val item = plan.firstOrNull { it.id == id } ?: return this
+        if (item.done == done) return this
+        val ms = System.currentTimeMillis()
+        val marked = plan.map { if (it.id == id) it.copy(doneAt = if (done) ms else null, updatedAt = ms) else it }
+        if (!done) return copy(plan = marked.filterNot { it.fromId == id && !it.done })
+        val next = Repeat.next(item.repeat, item.epochDay?.let { LocalDate.ofEpochDay(it) } ?: today, today) ?: return copy(plan = marked)
+        return copy(plan = marked + item.copy(id = UUID.randomUUID().toString(), epochDay = next.toEpochDay(), doneAt = null, fromId = id,
+            steps = item.steps.map { it.copy(done = false) }, waitingOn = "", createdAt = ms, updatedAt = ms))
+    }
 
     val liveCourses: List<Course> get() = courses.filter { !it.deleted }
     val liveSkills: List<Skill> get() = skills.filter { !it.deleted }
@@ -511,7 +536,7 @@ object LifeCodec {
             .put("durationMin", p.durationMin ?: JSONObject.NULL).put("doneAt", p.doneAt ?: JSONObject.NULL)
             .put("createdAt", p.createdAt).put("updatedAt", p.updatedAt).put("deleted", p.deleted)
             .put("steps", MoreCodec.steps(p.steps)).put("note", p.note).put("ticket", p.ticket)
-            .put("waitingOn", p.waitingOn).put("courseId", p.courseId ?: JSONObject.NULL)) } })
+            .put("repeat", p.repeat).put("fromId", p.fromId ?: JSONObject.NULL).put("waitingOn", p.waitingOn).put("courseId", p.courseId ?: JSONObject.NULL)) } })
         MoreCodec.encode(l, this)
     }
 
@@ -552,7 +577,8 @@ object LifeCodec {
                     createdAt = p.optLong("createdAt"), updatedAt = p.optLong("updatedAt"),
                     deleted = p.optBoolean("deleted"),
                     steps = MoreCodec.stepsOf(p), note = p.optString("note"), ticket = p.optString("ticket"),
-                    waitingOn = p.optString("waitingOn"),
+                    waitingOn = p.optString("waitingOn"), repeat = p.optString("repeat").takeIf { it in Repeat.all } ?: "",
+                    fromId = if (p.isNull("fromId")) null else p.optString("fromId").ifBlank { null },
                     courseId = if (p.isNull("courseId")) null else p.optString("courseId").ifBlank { null })
             },
         ), o)

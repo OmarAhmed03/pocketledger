@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.pocketledger.data.Digits
 import com.pocketledger.data.PlanItem
 import com.pocketledger.data.PlanKind
+import com.pocketledger.data.Repeat
 import com.pocketledger.data.Repository
 import java.time.LocalDate
 
@@ -65,7 +66,12 @@ internal fun planSubtitle(item: PlanItem, lang: String, withDate: Boolean, today
     } else null,
     if (withDate) item.minute?.let { Digits.time(it, lang) } else null,
     item.durationMin?.let { loc(lang, "$it min", "${Digits.of(it, "ar")} دقيقة") },
+    item.repeat.takeIf { it.isNotBlank() }?.let { repeatName(it, lang) },
 ).joinToString(" · ")
+
+internal fun repeatName(repeat: String, lang: String): String = when (repeat) {
+    Repeat.DAILY -> loc(lang, "Every day", "كل يوم"); Repeat.WORKDAYS -> loc(lang, "Workdays", "أيام الشغل")
+    Repeat.WEEKLY -> loc(lang, "Every week", "كل أسبوع"); else -> loc(lang, "Once", "مرة واحدة") }
 
 /** One plan item: check it off, or tap the text to edit. */
 @Composable
@@ -106,6 +112,7 @@ internal fun PlanItemDialog(
     var day by remember { mutableStateOf(initial.epochDay) }
     var minute by remember { mutableStateOf(initial.minute) }
     var duration by remember { mutableStateOf(initial.durationMin) }
+    var repeat by remember { mutableStateOf(initial.repeat) }
     var ticket by remember { mutableStateOf(initial.ticket) }
     var waiting by remember { mutableStateOf(initial.waitingOn) }
     var pickDate by remember { mutableStateOf(false) }
@@ -149,6 +156,12 @@ internal fun PlanItemDialog(
                             { Text(loc(lang, "$m min", "${Digits.of(m, "ar")} دقيقة")) })
                     }
                 }
+                if (day != null) {
+                    Text(loc(lang, "Repeat", "تتكرر"), style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
+                        (listOf("") + Repeat.all).forEach { r -> FilterChip(repeat == r, { repeat = r }, { Text(repeatName(r, lang)) }) }
+                    }
+                }
                 if (kind == PlanKind.WORK) {
                     OutlinedTextField(ticket, { ticket = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         label = { Text(loc(lang, "Ticket, e.g. a Jira key (optional)", "رقم التيكت، زي Jira (اختياري)")) })
@@ -166,6 +179,7 @@ internal fun PlanItemDialog(
             Button(enabled = title.isNotBlank(), onClick = {
                 onSave(initial.copy(title = title.trim(), kind = kind, epochDay = day,
                     minute = if (day == null) null else minute, durationMin = duration,
+                    repeat = if (day == null) "" else repeat,
                     ticket = if (kind == PlanKind.WORK) ticket.trim() else "", waitingOn = if (kind == PlanKind.WORK) waiting.trim() else ""))
             }) { Text(S.t("save", lang)) }
         },

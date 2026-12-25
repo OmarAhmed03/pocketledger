@@ -196,6 +196,29 @@ class E2eTest {
         }
     }
 
+    @Test fun fiveYearsOfDataStaysFast() {
+        var l = LifeData()
+        val days = (0L until 1825L).map { d -> DayLog(day - d, Prayer.all.associateWith { PrayerStatus.ON_TIME }, 5, Adhkar.all.toSet()) }
+        l = l.copy(days = days.reversed(), quranTotal = 9000, plan = (0 until 4000).map { PlanItem(title = "Task $it", epochDay = day - it / 3, doneAt = 1) })
+        val txs = (0 until 9000).map { Transaction(amountCents = 100L + it, dateEpochDay = day - it / 5, merchant = "Shop ${it % 40}") }
+        val file = JsonCodec.encode(repo.data.value.copy(life = l, transactions = txs)).toString()
+        val t0 = System.nanoTime(); assertTrue(repo.importJson(file)); val load = (System.nanoTime() - t0) / 1_000_000
+        rule.waitForIdle(); repo.flush()
+        val taps = (0 until 20).map { i -> val s = System.nanoTime(); repo.updateLife { it.withWird(day, if (i % 2 == 0) 1 else -1) }; (System.nanoTime() - s) / 1_000_000.0 }.sorted()
+        val s1 = System.nanoTime(); repo.flush(); val save = (System.nanoTime() - s1) / 1_000_000
+        val report = "file ${file.length / 1024} KB, load $load ms, tap median ${"%.2f".format(taps[10])} ms, worst ${"%.2f".format(taps[19])} ms, save $save ms"
+        android.util.Log.i("E2E", report)
+        assertTrue(report, load < 4000 && taps[10] < 8 && save < 4000)
+        tap("Worship"); tap("Today"); shows("Your day")
+    }
+
+    @Test fun repeatingTaskComesBackTomorrow() {
+        tapIcon("Add"); tap("Task"); type("What is it?", "Read the logs")
+        rule.onNode(hasText("Every day") and hasClickAction()).performScrollTo().performClick(); tap("Save")
+        scrollTo(hasText("Read the logs")); tapIcon("Done: Read the logs")
+        assertEquals(listOf(day, day + 1), life.livePlan.map { it.epochDay }.sortedBy { it })
+    }
+
     // ---- Every screen, both languages, normal and large text ----
 
     private fun seed(ar: Boolean) = repo.updateLife { l ->

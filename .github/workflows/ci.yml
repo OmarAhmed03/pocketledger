@@ -33,6 +33,12 @@ jobs:
         run: |
           set -o pipefail
           gradle :app:assembleDebug --no-daemon 2>&1 | tee -a ../build.log
+      # The shrunk release build must keep compiling too (signed with the debug key here).
+      - name: Build release APK
+        working-directory: android
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease --no-daemon 2>&1 | tee -a ../build.log
       # Surface compiler errors and failing tests as annotations so they show
       # up on the run summary (and through the checks API) without digging
       # through logs.

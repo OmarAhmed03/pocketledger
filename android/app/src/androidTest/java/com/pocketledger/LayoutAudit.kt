@@ -7,13 +7,31 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * Finds what a person would call broken: text cut off by its box, text pushed
  * outside its parent, and controls too small to tap. Works on whatever is on screen.
  */
 object LayoutAudit {
+    /**
+     * What is wrong with one laid-out text, or null. Uses the measured lines:
+     * hasVisualOverflow alone also fires on text that fits, after a color-only change.
+     */
+    fun flaw(r: TextLayoutResult): String? {
+        val text = r.layoutInput.text.text
+        if (text.isBlank()) return null
+        val last = r.lineCount - 1
+        if ((0..last).any { r.getLineRight(it) - r.getLineLeft(it) > r.size.width + 1.5f }) return "line wider than its box"
+        if (r.multiParagraph.height > r.size.height + 1.5f) return "text taller than its box"
+        if (r.isLineEllipsized(last)) return if (text.length <= 24) "short label shortened" else null
+        if (r.getLineEnd(last, visibleEnd = true) < text.trimEnd().length) return "last words missing"
+        for (i in 0 until last) {
+            val end = r.getLineEnd(i)
+            if (end in 1 until text.length && text[end - 1].isLetterOrDigit() && text[end].isLetterOrDigit()) return "word split across lines"
+        }
+        return null
+    }
+
     fun run(rule: ComposeTestRule, screen: String): Set<String> {
         rule.waitForIdle()
         val density = rule.density.density
@@ -28,9 +46,7 @@ object LayoutAudit {
             n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
             val r = out.firstOrNull()
             if (r != null && !editable && n.size.width > 0) {
-                val ellipsis = r.layoutInput.overflow == TextOverflow.Ellipsis
-                if (r.hasVisualOverflow && !ellipsis) problems += "$screen: text cut off: \"${name(n)}\" box ${r.size} text ${r.multiParagraph.width}x${r.multiParagraph.height} " +
-                    "lines ${r.lineCount} w=${r.didOverflowWidth} h=${r.didOverflowHeight} limits ${r.layoutInput.constraints}"
+                flaw(r)?.let { problems += "$screen: $it: \"${name(n)}\"" }
                 val visible = n.boundsInRoot.width
                 if (visible > 0 && n.size.width - visible > 2) problems += "$screen: text runs outside its box: \"${name(n)}\""
             }
