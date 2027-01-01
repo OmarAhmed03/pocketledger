@@ -35,7 +35,8 @@ it installs over earlier versions and keeps the ledger.
 - **Navigation** — Today, Money, Worship, Sections. In Money, + is still a
   one-tap expense; elsewhere it offers everything you can add.
 - The JSON backup includes the new data; older backups still import.
-- Test builds install next to the released app as "Companion Test".
+- Test builds install next to the released app as "Companion Test". They leave
+  out SMS import, because Play Protect blocks downloaded apps that can read SMS.
 
 ## 0.2.0 — unreleased
 

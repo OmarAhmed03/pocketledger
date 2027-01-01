@@ -2189,6 +2189,7 @@ fun SmsImportScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    val smsIncluded = remember { declaresSmsPermission(context) }
     var permissionDenied by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
@@ -2285,6 +2286,11 @@ fun SmsImportScreen(repo: Repository, lang: String, onBack: () -> Unit) {
             }
 
             when {
+                !smsIncluded -> item {
+                    AppCard(Modifier.fillMaxWidth()) {
+                        Text(S.t("sms_not_included", lang), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
                 scanning -> item {
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = Tokens.spaceXxl),
@@ -2561,6 +2567,12 @@ private fun SmsCandidateRow(
         }
     }
 }
+
+/** False in test builds, whose manifest leaves READ_SMS out (see src/debug). */
+private fun declaresSmsPermission(context: Context): Boolean = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        .requestedPermissions.orEmpty().contains(Manifest.permission.READ_SMS)
+}.getOrDefault(true)
 
 /** Reads up to 500 inbox messages, parses bank ones, dedupes vs existing txs. IO thread. */
 private fun scanSmsInbox(context: Context, data: AppData): List<SmsCandidate> {

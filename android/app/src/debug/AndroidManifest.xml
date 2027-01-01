@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Test builds are downloaded in a browser, and Play Protect refuses such
+         apps outright when they declare READ_SMS. SMS import says so on screen.
+         https://developers.google.com/android/play-protect/warning-dev-guidance -->
+    <uses-permission android:name="android.permission.READ_SMS" tools:node="remove" />
+</manifest>

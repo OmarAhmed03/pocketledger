@@ -159,6 +159,14 @@ class E2eTest {
         tap("Today"); shows("Your day")
     }
 
+    @Test fun smsImportExplainsItIsNotInTheTestVersion() {
+        tap("Money"); tap("Activity"); tapIcon("Import from SMS")
+        shows("This test version can't read SMS. Importing bank messages works in the full app.")
+        rule.onAllNodes(hasText("Scan messages")).assertCountEquals(0)
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle()
+        shows("Activity")
+    }
+
     @Test fun everythingIsOnDiskAfterLeaving() {
         repo.updateLife { it.withPrayer(day, Prayer.FAJR, PrayerStatus.JAMAA).withItem(PlanItem(title = "ملف", epochDay = day)) }
         repo.flush()

@@ -39,6 +39,25 @@ jobs:
         run: |
           set -o pipefail
           gradle :app:assembleRelease --no-daemon 2>&1 | tee -a ../build.log
+      # Play Protect refuses browser-downloaded apps that declare any of these,
+      # so the test APK must not. The release APK must still have READ_SMS.
+      - name: Check APK permissions
+        run: |
+          set -euo pipefail
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          cd android/app/build/outputs/apk
+          for apk in debug/*.apk; do
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > /tmp/debug-manifest.txt
+            "$aapt2" dump permissions "$apk" | tee /tmp/debug-permissions.txt
+            grep -q "^package: com.pocketledger.test" /tmp/debug-permissions.txt
+            if grep -E "READ_SMS|RECEIVE_SMS|BIND_NOTIFICATION_LISTENER_SERVICE|BIND_ACCESSIBILITY_SERVICE" /tmp/debug-manifest.txt; then
+              echo "::error::The test APK declares a permission that Play Protect blocks"
+              exit 1
+            fi
+          done
+          echo "::notice::Test APK permissions: $(grep -o "name='[^']*'" /tmp/debug-permissions.txt | tr '\n' ' ')"
+          "$aapt2" dump permissions release/*.apk | tee /tmp/release-permissions.txt
+          grep -q "android.permission.READ_SMS" /tmp/release-permissions.txt
       # Surface compiler errors and failing tests as annotations so they show
       # up on the run summary (and through the checks API) without digging
       # through logs.
