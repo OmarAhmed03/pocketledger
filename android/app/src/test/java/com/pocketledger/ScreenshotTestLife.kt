@@ -15,6 +15,7 @@ import com.pocketledger.data.Prayer
 import com.pocketledger.data.PrayerStatus
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Settings
+import com.pocketledger.ui.LifeTheme
 import com.pocketledger.ui.PocketApp
 import com.pocketledger.ui.PocketTheme
 import com.pocketledger.ui.WorshipDest
@@ -75,7 +76,7 @@ class ScreenshotTestLife {
         val repo = repo(theme, language)
         snap(name) {
             PocketTheme(theme, language) {
-                Surface(color = MaterialTheme.colorScheme.background) { WorshipSection(repo, language, dest, {}, now) }
+                LifeTheme { Surface(color = MaterialTheme.colorScheme.background) { WorshipSection(repo, language, dest, {}, now) } }
             }
         }
     }

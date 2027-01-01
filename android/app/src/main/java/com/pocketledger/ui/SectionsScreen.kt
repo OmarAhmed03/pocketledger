@@ -1,6 +1,22 @@
 package com.pocketledger.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NightsStay
@@ -86,34 +101,37 @@ internal fun SectionsScreen(
         verticalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
         item { LifeHeader(loc(lang, "Sections", "الأقسام"), lang = lang) }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
-                SectionCard(Icons.Filled.AccountBalanceWallet, moneyTone(), loc(lang, "Money", "الفلوس"),
-                    loc(lang, "Today ", "النهاردة ") + fmtMoney(Usage.spentOn(data), data.settings.currency, lang),
-                    Modifier.weight(1f), onMoney)
-                SectionCard(Icons.Filled.NightsStay, prayTone(), loc(lang, "Worship", "العبادات"),
-                    "${Prayer.name(next.prayer, next.date, lang)} ${Digits.time(next.minute, lang)}", Modifier.weight(1f), onWorship)
+            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            val times = remember(data.life.cityKey, data.life.prayerAdjust, today) { PrayerTimes.forDay(data.life, now.toLocalDate()) }
+            val sky = remember(times, rtl) { Sky(times, rtl) }
+            val minute = rememberSkyMinute(sky, now.hour * 60 + now.minute, animate = fixedNow == null)
+            SectionCard(loc(lang, "Worship", "العبادات"),
+                "${Prayer.name(next.prayer, next.date, lang)} ${Digits.time(next.minute, lang)}", sky.colors(now.hour * 60f + now.minute).top,
+                Modifier.fillMaxWidth(), minHeight = 176.dp, onClick = onWorship) {
+                SkyScene(sky, Prayer.all.map { times.getValue(it) }, minute, Modifier.matchParentSize(), tile = true)
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
-                SectionCard(Icons.Filled.Work, workTone(), loc(lang, "Work", "الشغل"), openCount(PlanKind.WORK),
-                    Modifier.weight(1f)) { onPlan(PlanKind.WORK) }
-                SectionCard(Icons.Filled.School, studyTone(), loc(lang, "Study", "الدراسة"), openCount(PlanKind.STUDY),
-                    Modifier.weight(1f)) { onPlan(PlanKind.STUDY) }
-            }
+            SectionPair({ m -> SectionCard(loc(lang, "Money", "الفلوس"),
+                loc(lang, "Today ", "النهاردة ") + fmtMoney(Usage.spentOn(data), data.settings.currency, lang), Color(0xFF14532D), m, onClick = onMoney) {
+                TileArt { coins() } } },
+                { m -> SectionCard(loc(lang, "Work", "الشغل"), openCount(PlanKind.WORK), WorkPurple, m, onClick = { onPlan(PlanKind.WORK) }) {
+                    TileArt { stack() } } })
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
-                SectionCard(Icons.Filled.FitnessCenter, gymTone(), loc(lang, "Gym", "الجيم"),
+            SectionPair({ m -> SectionCard(loc(lang, "Study", "الدراسة"), openCount(PlanKind.STUDY), StudyBlue, m, onClick = { onPlan(PlanKind.STUDY) }) {
+                TileArt { openBook() } } },
+                { m -> SectionCard(loc(lang, "Gym", "الجيم"),
                     data.life.gym.live.filter { it.finishedAt != null }.maxByOrNull { it.startedAt }?.let {
                         loc(lang, "Last ", "آخر مرة ") + shortDate(java.time.LocalDate.ofEpochDay(it.epochDay), lang) }
-                        ?: loc(lang, "Programs and sets", "برامج ومجموعات"), Modifier.weight(1f)) { onPlan("gym") }
-                SectionCard(Icons.Filled.DateRange, neutralTone(), loc(lang, "Your week", "أسبوعك"),
-                    loc(lang, "Seven days at a glance", "آخر سبع أيام"), Modifier.weight(1f), onReview)
-            }
+                        ?: loc(lang, "Programs and sets", "برامج ومجموعات"), Color(0xFF9A3412), m, onClick = { onPlan("gym") }) {
+                    TileArt { dumbbell() } } })
         }
         item {
             GroupCard {
+                LifeRow(Icons.Filled.DateRange, neutralTone(), loc(lang, "Your week", "أسبوعك"),
+                    loc(lang, "Seven days at a glance", "آخر سبع أيام"), onClick = onReview, chevron = true)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 LifeRow(Icons.Filled.Insights, neutralTone(), loc(lang, "Money reports", "تقارير الفلوس"),
                     onClick = onReports, chevron = true)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -125,23 +143,63 @@ internal fun SectionsScreen(
     }
 }
 
+/** Two tiles of the same height, however the text wraps. */
+@Composable
+private fun SectionPair(a: @Composable (Modifier) -> Unit, b: @Composable (Modifier) -> Unit) =
+    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
+        a(Modifier.weight(1f).fillMaxHeight()); b(Modifier.weight(1f).fillMaxHeight())
+    }
+
+/** A section in its own colour, with its picture in the far lower corner. */
 @Composable
 private fun SectionCard(
-    icon: ImageVector, tone: SectionTone, title: String, subtitle: String, modifier: Modifier, onClick: (() -> Unit)?,
-) {
-    val content: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().heightIn(min = 132.dp).padding(Tokens.spaceL)) {
-            ToneIcon(icon, tone)
-            Spacer(Modifier.height(Tokens.spaceM))
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    title: String, subtitle: String, color: Color, modifier: Modifier, minHeight: Dp = 164.dp, onClick: () -> Unit,
+    art: @Composable BoxScope.() -> Unit,
+) = Surface(onClick = onClick, shape = RoundedCornerShape(26.dp), color = color, contentColor = Color.White, modifier = modifier) {
+    Box {
+        art()
+        Column(Modifier.fillMaxWidth().heightIn(min = minHeight).padding(Tokens.spaceL)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
         }
     }
-    val shape = RoundedCornerShape(Tokens.radiusL)
-    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    if (onClick != null) Surface(onClick = onClick, shape = shape, border = border,
-        color = MaterialTheme.colorScheme.surface, modifier = modifier, content = content)
-    else Surface(shape = shape, border = border, color = Color.Transparent, modifier = modifier, content = content)
+}
+
+/** Drawn for a right-to-left page on a 170 x 164 field and mirrored for a left-to-right one. */
+@Composable
+private fun BoxScope.TileArt(draw: DrawScope.() -> Unit) {
+    val mirror = LocalLayoutDirection.current == LayoutDirection.Ltr
+    Canvas(Modifier.matchParentSize()) {
+        translate(0f, size.height - 164.dp.toPx()) {
+            scale(if (mirror) -1f else 1f, 1f, Offset(size.width / 2, 0f)) {
+                scale(1.dp.toPx(), Offset.Zero) { draw() }
+            }
+        }
+    }
+}
+
+private fun DrawScope.block(color: Long, x: Float, y: Float, w: Float, h: Float, r: Float) =
+    drawRoundRect(Color(color), Offset(x, y), Size(w, h), CornerRadius(r))
+
+private fun DrawScope.coins() {
+    drawCircle(Color(0xFF2F7A4C), 44f, Offset(38f, 132f)); drawCircle(Color(0xFFA9DCB9), 30f, Offset(38f, 132f), style = Stroke(3f))
+    drawCircle(Color(0xFFA9DCB9), 30f, Offset(92f, 152f)); drawCircle(Color(0xFF14532D), 19f, Offset(92f, 152f), style = Stroke(3f))
+}
+
+private fun DrawScope.stack() {
+    block(0xFFD3C4FB, -8f, 92f, 58f, 22f, 8f); block(0xFF8F74DC, -8f, 118f, 84f, 22f, 8f); block(0xFF6B4FC0, -8f, 144f, 118f, 30f, 8f)
+}
+
+private val leftPage = PathParser().parsePathString("M0 104q26-10 48 4v58q-22-14-48-4z").toPath()
+private val rightPage = PathParser().parsePathString("M96 104q-26-10-48 4v58q22-14 48-4z").toPath()
+private fun DrawScope.openBook() = rotate(-8f, Offset(50f, 130f)) {
+    drawPath(leftPage, Color(0xFFDBEAFB)); drawPath(rightPage, Color(0xFFA5CBF3))
+}
+
+private fun DrawScope.dumbbell() = rotate(-18f, Offset(54f, 130f)) {
+    block(0xFFFBD0BA, 6f, 125f, 100f, 9f, 4f)
+    block(0xFFF08A5D, 8f, 102f, 15f, 55f, 6f); block(0xFFFBD0BA, 26f, 110f, 11f, 39f, 5f)
+    block(0xFFF08A5D, 88f, 102f, 15f, 55f, 6f); block(0xFFFBD0BA, 74f, 110f, 11f, 39f, 5f)
 }
 
 /** What the centre + offers outside the Money section. */
@@ -207,8 +265,8 @@ private fun SentenceBox(lang: String, parse: (String) -> QuickResult, onSave: (Q
 
 @Composable
 private fun AddTile(icon: ImageVector, tone: SectionTone, label: String, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(Tokens.radiusM), color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = modifier.height(92.dp)) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(Tokens.radiusL), color = tone.container,
+        contentColor = MaterialTheme.colorScheme.onSurface, modifier = modifier.height(96.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             ToneIcon(icon, tone, 36.dp)
             Spacer(Modifier.height(6.dp))

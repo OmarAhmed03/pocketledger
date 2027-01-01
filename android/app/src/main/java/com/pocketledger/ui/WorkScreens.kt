@@ -1,5 +1,15 @@
 package com.pocketledger.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,15 +70,35 @@ internal fun WorkSection(repo: Repository, lang: String, today: LocalDate, openI
         repo.updateLife { it.withProblem(p) }; newProblem = false; problemId = p.id }
 }
 
+/** The working day as hours, each filling as it is planned. */
 @Composable
 private fun LoadCard(minutes: Int, capacity: Int, lang: String) {
-    AppCard(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(loc(lang, "${minutesText(minutes, lang)} planned", "مخطط ${minutesText(minutes, lang)}"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text(loc(lang, "of ${minutesText(capacity, lang)}", "من ${minutesText(capacity, lang)}"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(shape = RoundedCornerShape(24.dp), color = WorkPurple, contentColor = Color.White, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Text(loc(lang, "${minutesText(minutes, lang)} planned", "مخطط ${minutesText(minutes, lang)}"), style = MaterialTheme.typography.headlineSmall)
+            Text(loc(lang, "of ${minutesText(capacity, lang)}", "من ${minutesText(capacity, lang)}"), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(Tokens.spaceM))
+            HourBlocks(minutes, capacity)
         }
-        Spacer(Modifier.height(Tokens.spaceS))
-        LoadBar(minutes, capacity)
+    }
+}
+
+@Composable
+private fun HourBlocks(minutes: Int, capacity: Int) {
+    val shown by animateFloatAsState(minutes.toFloat(), tween(700), label = "load")
+    val hours = (capacity / 60).coerceAtLeast(1)
+    val fill = if (minutes > capacity) Color(0xFFFFD97A) else Color.White
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Canvas(Modifier.fillMaxWidth().height(32.dp)) {
+        val gap = 5.dp.toPx(); val w = (size.width - gap * (hours - 1)) / hours; val round = CornerRadius(minOf(8.dp.toPx(), w / 3))
+        for (i in 0 until hours) {
+            val x = if (rtl) size.width - (i + 1) * w - i * gap else i * (w + gap)
+            drawRoundRect(Color.White, Offset(x, 0f), Size(w, size.height), round, alpha = 0.18f)
+            val part = (shown / 60f - i).coerceIn(0f, 1f)
+            if (part > 0f) clipRect(if (rtl) x + w * (1 - part) else x, 0f, if (rtl) x + w else x + w * part, size.height) {
+                drawRoundRect(fill, Offset(x, 0f), Size(w, size.height), round)
+            }
+        }
     }
 }
 
@@ -88,7 +118,7 @@ private fun WorkToday(repo: Repository, life: LifeData, lang: String, today: Loc
     Column(verticalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
         LoadCard(todays.filter { it.epochDay == t0 }.sumOf { it.durationMin ?: WorkWeek.DEFAULT_ITEM_MIN }, life.workHours * 60, lang)
         SectionHeader(loc(lang, "Today's tasks", "مهام النهاردة"))
-        GroupCard {
+        GroupCard(color = workTone().container) {
             if (todays.isEmpty()) EmptyState(Icons.Filled.Work, loc(lang, "Nothing for today", "مفيش مهام النهاردة"),
                 loc(lang, "Add a task and it shows up in your day too.", "ضيف مهمة وهتظهر في يومك كمان."), loc(lang, "New task", "مهمة جديدة"), onAdd)
             todays.forEachIndexed { i, t ->

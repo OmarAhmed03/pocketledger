@@ -1,8 +1,10 @@
 package com.pocketledger.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Icon
@@ -30,12 +31,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,18 +73,18 @@ internal fun isDarkTheme(): Boolean = MaterialTheme.colorScheme.background.lumin
 
 @Composable
 internal fun prayTone(): SectionTone =
-    if (isDarkTheme()) SectionTone(Color(0xFF4A3D14), Color(0xFFF3E5C0), Color(0xFFD9BC6A))
-    else SectionTone(Color(0xFFF3E5C0), Color(0xFF6E5412), Color(0xFF8A6D1F))
+    if (isDarkTheme()) SectionTone(Color(0xFF3A2E0E), Color(0xFFF7DE9C), Color(0xFFF2C14E))
+    else SectionTone(Color(0xFFFDEEC4), Color(0xFF6B4900), Color(0xFF8A5F00))
 
 @Composable
 internal fun studyTone(): SectionTone =
-    if (isDarkTheme()) SectionTone(Color(0xFF1E3247), Color(0xFFA9CBEE), Color(0xFFA9CBEE))
-    else SectionTone(Color(0xFFE0EAF5), Color(0xFF235A94), Color(0xFF235A94))
+    if (isDarkTheme()) SectionTone(Color(0xFF15304D), Color(0xFFC3DDF8), Color(0xFFA7CDF5))
+    else SectionTone(Color(0xFFDBEAFB), Color(0xFF1B5391), Color(0xFF1B5391))
 
 @Composable
 internal fun workTone(): SectionTone =
-    if (isDarkTheme()) SectionTone(Color(0xFF2E2740), Color(0xFFC4B3EC), Color(0xFFC4B3EC))
-    else SectionTone(Color(0xFFEAE6F3), Color(0xFF553C9A), Color(0xFF553C9A))
+    if (isDarkTheme()) SectionTone(Color(0xFF2D2350), Color(0xFFD9CCFA), Color(0xFFCBB9F7))
+    else SectionTone(Color(0xFFE9E2FA), Color(0xFF54359C), Color(0xFF54359C))
 
 @Composable
 internal fun moneyTone(): SectionTone = MaterialTheme.colorScheme.let {
@@ -157,12 +166,13 @@ internal fun LifeHeader(
     }
 }
 
-/** White rounded container for a list of rows. */
+/** Rounded container for a list of rows; a section can give it its own tint. */
 @Composable
-internal fun GroupCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun GroupCard(modifier: Modifier = Modifier, color: Color = Color.Unspecified, content: @Composable () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(Tokens.radiusL), color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(Tokens.radiusL), color = color.takeOrElse { MaterialTheme.colorScheme.surface },
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = if (LocalLifeLook.current) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth(),
     ) { Column(Modifier.padding(vertical = Tokens.spaceXs)) { content() } }
 }
@@ -191,50 +201,57 @@ internal fun LifeRow(
     }
 }
 
-/** Square check with a 48dp touch target. */
+/** Square check with a 48dp touch target. Ticking fills it and draws the mark. */
 @Composable
 internal fun CheckSquare(checked: Boolean, label: String, color: Color, onToggle: () -> Unit) {
+    val fill by animateFloatAsState(if (checked) 1f else 0f, spring(0.7f, 500f), label = "check")
+    val paper = MaterialTheme.colorScheme.background
     Box(
         Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Checkbox, onClick = onToggle)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(24.dp).clip(RoundedCornerShape(8.dp))
-                .then(if (checked) Modifier.background(color)
-                    else Modifier.border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(8.dp))),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (checked) Icon(Icons.Filled.Check, contentDescription = null,
-                tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(18.dp))
+        Canvas(Modifier.size(26.dp)) {
+            val edge = 2.dp.toPx(); val round = CornerRadius(9.dp.toPx())
+            val p = fill.coerceIn(0f, 1f)
+            drawRoundRect(color, Offset(edge / 2, edge / 2), Size(size.width - edge, size.height - edge), round, style = Stroke(edge))
+            if (p > 0f) {
+                scale(p) { drawRoundRect(color, cornerRadius = round) }
+                val m = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                val a = Offset(size.width * 0.26f, size.height * 0.52f); val b = Offset(size.width * 0.44f, size.height * 0.69f)
+                val c = Offset(size.width * 0.75f, size.height * 0.34f)
+                if (m > 0f) drawLine(paper, a, a + (b - a) * (m * 2.5f).coerceAtMost(1f), 2.6.dp.toPx(), StrokeCap.Round)
+                if (m > 0.4f) drawLine(paper, b, b + (c - b) * ((m - 0.4f) / 0.6f), 2.6.dp.toPx(), StrokeCap.Round)
+            }
         }
     }
 }
 
 /** The four ways to log a prayer, two to a row so labels fit any width. Tapping the chosen one clears it. */
 @Composable
-internal fun PrayerStatusPicker(selected: String?, lang: String, onPick: (String?) -> Unit, modifier: Modifier = Modifier) {
+internal fun PrayerStatusPicker(selected: String?, lang: String, onPick: (String?) -> Unit, modifier: Modifier = Modifier,
+                                onDark: Boolean = false) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PrayerStatus.all.chunked(2).forEach { pair -> StatusRow(pair, selected, lang, onPick) }
+        PrayerStatus.all.chunked(2).forEach { pair -> StatusRow(pair, selected, lang, onDark, onPick) }
     }
 }
 
 @Composable
-private fun StatusRow(keys: List<String>, selected: String?, lang: String, onPick: (String?) -> Unit) {
+private fun StatusRow(keys: List<String>, selected: String?, lang: String, onDark: Boolean, onPick: (String?) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val plain = if (onDark) Color(0x24FFFFFF) else scheme.surface
+    val chosen = if (onDark) Color(0xFFFFD97A) else scheme.primary
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         keys.forEach { key ->
             val on = key == selected
             Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(Tokens.radiusS))
-                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                    .border(1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(Tokens.radiusS))
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (on) chosen else plain)
                     .clickable(role = Role.RadioButton) { onPick(if (on) null else key) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(PrayerStatus.name(key, lang), style = MaterialTheme.typography.labelLarge, maxLines = 1,
                     textAlign = TextAlign.Center,
-                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                    color = when { on && onDark -> OnGold; on -> scheme.onPrimary; onDark -> Color.White; else -> scheme.onSurface })
             }
         }
     }

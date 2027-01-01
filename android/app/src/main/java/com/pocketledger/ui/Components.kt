@@ -188,7 +188,8 @@ fun AppCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
             content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(Tokens.radiusL)
     val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    val border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    val border = if (LocalLifeLook.current) null
+        else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     if (onClick != null) Card(onClick = onClick, modifier = modifier, shape = shape, colors = colors,
         border = border, elevation = CardDefaults.cardElevation(0.dp)) {
         Column(Modifier.padding(Tokens.spaceL), content = content)

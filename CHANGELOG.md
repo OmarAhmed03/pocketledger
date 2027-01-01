@@ -32,6 +32,10 @@ it installs over earlier versions and keeps the ledger.
 - **Your week** — seven days on one screen.
 - **Safer, faster storage** — a damaged data file is set aside and the last
   good copy restored, instead of starting empty. Saving no longer blocks taps.
+- **New look** — every section outside Money has its own colour and lettering.
+  Today and Worship open on a sky that follows the day's prayer times. Logging
+  a prayer lights its lamp, tasbeeh turns a string of beads, and a page read
+  turns in the mushaf. Turning off animations on the phone stops all of it.
 - **Navigation** — Today, Money, Worship, Sections. In Money, + is still a
   one-tap expense; elsewhere it offers everything you can add.
 - The JSON backup includes the new data; older backups still import.
