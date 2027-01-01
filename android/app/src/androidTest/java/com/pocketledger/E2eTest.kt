@@ -45,6 +45,7 @@ class E2eTest {
 
     private fun reset(lang: String, theme: String = "light") {
         repo.wipeAll()
+        Runtime.getRuntime().run { gc(); android.util.Log.i("E2E", "memory in use ${(totalMemory() - freeMemory()) / 1_048_576} of ${maxMemory() / 1_048_576} MB") }
         repo.updateSettings(Settings(language = lang, theme = theme, onboarded = true))
         repo.updateLife { it.copy(alertsAsked = true) }
         rule.waitForIdle()

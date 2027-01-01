@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -52,6 +53,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
@@ -192,7 +195,7 @@ private val Ink = Color(0xFF4B3A18)
 private fun MushafPage(page: Int, left: Boolean, lang: String, modifier: Modifier) {
     val corner = if (left) RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp) else RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)
     val fold = listOf(Paper, Paper, Paper, Paper, PaperFold)
-    Box(modifier.clip(corner).background(Brush.horizontalGradient(if (left) fold else fold.reversed()))) {
+    Box(modifier.background(Brush.horizontalGradient(if (left) fold else fold.reversed()), corner)) {
         if (page in 1..com.pocketledger.data.Quran.PAGES) {
             Canvas(Modifier.fillMaxSize().padding(start = 11.dp, end = 11.dp, top = 13.dp, bottom = 24.dp)) {
                 drawRoundRect(Color(0xFFB58A2E), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(1.5.dp.toPx()))
@@ -229,7 +232,7 @@ internal fun Mushaf(nextPage: Int, done: Boolean, lang: String, modifier: Modifi
     val turning = nextPage == from + 1
     // A mushaf opens the same way in every language.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Box(modifier.widthIn(max = 340.dp).fillMaxWidth().aspectRatio(1.36f).clip(RoundedCornerShape(12.dp)).background(Color(0xFF7B3F1D)).padding(8.dp)) {
+        Box(modifier.widthIn(max = 340.dp).fillMaxWidth().aspectRatio(1.36f).background(Color(0xFF7B3F1D), RoundedCornerShape(12.dp)).padding(8.dp)) {
             MushafPage(nextPage + 1, true, lang, Modifier.align(Alignment.CenterStart).fillMaxWidth(0.5f).fillMaxHeight())
             MushafPage(if (turning) from else nextPage, false, lang, Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.5f).fillMaxHeight())
             if (turning) Box(
@@ -250,17 +253,23 @@ internal fun Mushaf(nextPage: Int, done: Boolean, lang: String, modifier: Modifi
     }
 }
 
+private val NicheShape = RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 16, bottomStartPercent = 16)
+
 /** How much of a juz is read, as a small niche that fills with light. */
 @Composable
 internal fun JuzNiche(number: Int, filled: Float, lang: String, modifier: Modifier = Modifier) {
     val level by animateFloatAsState(filled, tween(500), label = "juz")
     val gold = lampGold(); val empty = MaterialTheme.colorScheme.surfaceVariant
-    Box(modifier.aspectRatio(0.82f).clip(RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 16, bottomStartPercent = 16)),
-        contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(empty)
-            drawRect(gold, Offset(0f, size.height * (1f - level)), Size(size.width, size.height * level))
-        }
+    Box(modifier.aspectRatio(0.82f), contentAlignment = Alignment.Center) {
+        // Thirty of these share a screen. Each is painted in its shape, because cutting
+        // every one out with a rounded clip is slow and crashes the emulator's graphics.
+        Box(Modifier.fillMaxSize().drawWithCache {
+            val niche = NicheShape.createOutline(size, layoutDirection, this)
+            onDrawBehind {
+                drawOutline(niche, empty)
+                if (level > 0f) clipRect(top = size.height * (1f - level)) { drawOutline(niche, gold) }
+            }
+        })
         CappedTextScale(1.15f) {
             Text(Digits.of(number, lang), style = MaterialTheme.typography.labelMedium,
                 color = if (filled >= 1f) OnGold else MaterialTheme.colorScheme.onSurface)
