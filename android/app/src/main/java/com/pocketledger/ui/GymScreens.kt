@@ -22,8 +22,8 @@ import com.pocketledger.data.*
 import java.time.LocalDate
 
 @Composable
-internal fun gymTone(): SectionTone = if (isDarkTheme()) SectionTone(Color(0xFF47291A), Color(0xFFF3C3A6), Color(0xFFF0A67C))
-    else SectionTone(Color(0xFFF6E3D6), Color(0xFF8F3F12), Color(0xFFA3480B))
+internal fun gymTone(): SectionTone = if (isDarkTheme()) SectionTone(Color(0xFF4A2415), Color(0xFFFBCFB9), Color(0xFFF7B08F))
+    else SectionTone(Color(0xFFFDE3D6), Color(0xFF8A2E0F), Color(0xFF9A3412))
 
 private fun setText(s: SetEntry, lang: String): String =
     if (s.grams == 0) loc(lang, "${s.reps} reps", "${Digits.of(s.reps, "ar")} عدة")

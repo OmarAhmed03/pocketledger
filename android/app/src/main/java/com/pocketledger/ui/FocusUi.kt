@@ -51,8 +51,8 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.delay
 
-internal val StudyBlue = Color(0xFF1D4B7C)
-internal val WorkPurple = Color(0xFF553C9A)
+internal val StudyBlue = Color(0xFF1B5391)
+internal val WorkPurple = Color(0xFF4B2F92)
 
 @Composable
 private fun rememberMillis(): State<Long> = produceState(System.currentTimeMillis()) {

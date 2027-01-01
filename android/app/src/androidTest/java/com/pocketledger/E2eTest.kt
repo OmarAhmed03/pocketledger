@@ -45,6 +45,7 @@ class E2eTest {
 
     private fun reset(lang: String, theme: String = "light") {
         repo.wipeAll()
+        Runtime.getRuntime().run { gc(); android.util.Log.i("E2E", "memory in use ${(totalMemory() - freeMemory()) / 1_048_576} of ${maxMemory() / 1_048_576} MB") }
         repo.updateSettings(Settings(language = lang, theme = theme, onboarded = true))
         repo.updateLife { it.copy(alertsAsked = true) }
         rule.waitForIdle()
@@ -102,7 +103,7 @@ class E2eTest {
 
     @Test fun quranPagesAndPosition() {
         tap("Worship"); scrollTo(hasText("Quran wird")); tap("Quran wird")
-        repeat(3) { tapIcon("One more page") }; tapIcon("One page less")
+        repeat(3) { tap("Read a page") }; tapIcon("One page less")
         assertEquals(2, life.day(day).wirdPages); assertEquals(3, life.nextPage)
         tap("Change"); type("Next page to read (1 to 604)", "212"); tap("Save")
         assertEquals(212, life.nextPage); assertEquals(2, life.day(day).wirdPages); shows("Yunus")
@@ -245,6 +246,7 @@ class E2eTest {
 
     /** Page through the visible list and collect layout problems on the way. */
     private fun audit(screen: String, into: MutableSet<String>) {
+        android.util.Log.i("E2eTest", "screen: $screen")
         into += LayoutAudit.run(rule, screen)
         repeat(8) {
             val lists = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))

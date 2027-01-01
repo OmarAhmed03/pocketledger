@@ -138,23 +138,40 @@ internal fun TonePill(text: String, tone: SectionTone) = Text(text, style = Mate
 
 @Composable
 private fun CourseCard(c: Course, lang: String, onClick: () -> Unit) {
-    AppCard(Modifier.fillMaxWidth(), onClick = onClick) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = studyTone().container,
+        contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(Tokens.spaceL)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(c.title, style = MaterialTheme.typography.titleMedium)
                 if (c.subtitle.isNotBlank()) Text(c.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TonePill(roleName(c.role, lang), studyTone())
+            TonePill(roleName(c.role, lang), studyTone().copy(container = MaterialTheme.colorScheme.background))
         }
         if (c.lessons.isNotEmpty()) {
             Spacer(Modifier.height(Tokens.spaceM))
-            LinearProgressIndicator(progress = { c.doneCount / c.lessons.size.toFloat() }, color = studyTone().strong,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+            LectureCells(c)
             Spacer(Modifier.height(Tokens.spaceS))
             val review = c.lessons.count { it.review }
             Text(loc(lang, "${c.doneCount} of ${c.lessons.size} done", "خلصت ${Digits.of(c.doneCount, "ar")} من ${Digits.of(c.lessons.size, "ar")}") +
                 if (review > 0) loc(lang, " · $review to review", " · ${Digits.of(review, "ar")} محتاجة مراجعة") else "",
                 style = MaterialTheme.typography.bodySmall)
+        }
+    } }
+}
+
+/** A cell for each lecture, in order, so finished and skipped ones show. */
+@Composable
+private fun LectureCells(c: Course) {
+    val done = studyTone().strong; val open = MaterialTheme.colorScheme.background
+    // Past 60 the cells get too small to count, so they show the share that is done.
+    val cells = if (c.lessons.size <= 60) c.lessons.map { it.done } else List(30) { it < c.doneCount * 30 / c.lessons.size }
+    val perRow = minOf(15, cells.size)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        cells.chunked(perRow).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEach { Box(Modifier.weight(1f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(if (it) done else open)) }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
