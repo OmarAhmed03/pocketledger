@@ -15,7 +15,8 @@ import kotlin.random.Random
 
 /**
  * Standalone local store. Everything lives in one JSON file in the app's
- * private storage — no account, no server, no network. [SafeStore] keeps it
+ * private storage — no account, no server, no network here; [AiHub] is the part
+ * that talks to an assistant, when the user has set one up. [SafeStore] keeps it
  * safe on disk. State is exposed as a StateFlow for Compose.
  */
 class Repository private constructor(private val ctx: Context) {
@@ -97,9 +98,9 @@ class Repository private constructor(private val ctx: Context) {
     }
 
     /** Wait until everything is on disk. Called when the app leaves the screen. */
-    fun flush() {
-        runCatching { saver.submit { writePending() }.get(5, TimeUnit.SECONDS) }
-    }
+    fun flush(): Boolean =
+        // Nothing left waiting means the write went through.
+        runCatching { saver.submit { writePending() }.get(5, TimeUnit.SECONDS) }.isSuccess && pending.get() == null
 
     @Synchronized
     fun update(transform: (AppData) -> AppData) {
@@ -433,6 +434,7 @@ class Repository private constructor(private val ctx: Context) {
         // "Erase everything" includes the safety copies.
         flush()
         store.deleteCopies()
+        AiHub.eraseChats(ctx)
     }
 
     companion object {

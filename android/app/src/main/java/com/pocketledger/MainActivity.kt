@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.pocketledger.data.AiHub
 import com.pocketledger.data.Reminders
 import com.pocketledger.data.Repository
 import com.pocketledger.notify.AlarmCenter
@@ -23,6 +24,9 @@ class MainActivity : ComponentActivity() {
     // From a notification or the Today widget: a section name, or "ADD" for the add sheet.
     private var openTarget by mutableStateOf<String?>(null)
     private var openNonce by mutableIntStateOf(0)
+
+    // Text shared from another app, waiting to be added to the study file.
+    private var sharedText by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,13 +49,22 @@ class MainActivity : ComponentActivity() {
                 initialAddNonce = quickAddNonce,
                 openTarget = openTarget,
                 openNonce = openNonce,
+                shared = sharedText,
+                onSharedDone = { sharedText = null },
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Off the main thread: it reads the chats file the first time. Does nothing without a mailbox.
+        Thread { runCatching { AiHub.get(this).syncNow() } }.start()
     }
 
     override fun onStop() {
         super.onStop()
         runCatching { Repository.get(this).flush() }
+        runCatching { AiHub.get(this).syncNow() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -61,6 +74,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readQuickAdd(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }?.let { sharedText = it }
         intent?.getStringExtra("open")?.let { openTarget = it; openNonce++ }
         val quick = intent?.getStringExtra("quick") ?: return
         if (quick == "expense" || quick == "income" || quick == "transfer") {

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,30 +32,39 @@ import com.pocketledger.data.*
 import java.time.LocalDate
 
 private const val SKILLS = "skills"
+private const val FILE = "file"
+private const val PLAN = "ai-plan"
 
 @Composable
 internal fun StudySection(repo: Repository, lang: String, today: LocalDate, onBack: () -> Unit,
-                          onAddSession: (String?) -> Unit, onEditItem: (PlanItem) -> Unit) {
-    // null = overview, SKILLS, or a course id
+                          onAddSession: (String?) -> Unit, onEditItem: (PlanItem) -> Unit, onChat: (String) -> Unit) {
+    // null = overview, SKILLS, FILE, PLAN, or a course id
+    val hub = AiHub.get(LocalContext.current)
     var dest by rememberSaveable { mutableStateOf<String?>(null) }
     val data by repo.data.collectAsState()
     BackHandler(enabled = dest != null) { dest = null }
     val course = data.life.liveCourses.firstOrNull { it.id == dest }
     when {
         dest == SKILLS -> SkillsScreen(repo, data.life, lang, today) { dest = null }
+        dest == FILE -> StudyFileScreen(hub, repo, data.life, lang, today, onBack = { dest = null }, onPlan = { dest = PLAN }, onLinks = { onChat("links") })
+        dest == PLAN -> AiPlanScreen(hub, repo, data.life, lang, today, onBack = { dest = null }, onLinks = { onChat("links") })
         course != null -> CourseScreen(repo, course, data.life, lang, onBack = { dest = null }, onAddSession = { onAddSession(course.id) })
-        else -> StudyMain(repo, data.life, lang, today, onBack, onAddSession, onEditItem, onOpen = { dest = it })
+        else -> StudyMain(repo, data.life, lang, today, onBack, onAddSession, onEditItem, onOpen = { dest = it }, onChat = { courseId ->
+            // Carry on with the last study chat of this course, or start one.
+            onChat(hub.studyChat(courseId)) }, chatName = hub.studyProvider().label)
     }
 }
 
 @Composable
 private fun StudyMain(repo: Repository, life: LifeData, lang: String, today: LocalDate, onBack: () -> Unit,
-                      onAddSession: (String?) -> Unit, onEditItem: (PlanItem) -> Unit, onOpen: (String) -> Unit) {
+                      onAddSession: (String?) -> Unit, onEditItem: (PlanItem) -> Unit, onOpen: (String) -> Unit,
+                      onChat: (String?) -> Unit, chatName: String) {
     var newCourse by remember { mutableStateOf(false) }
     val t0 = today.toEpochDay()
     val sessions = life.livePlan.filter { it.kind == PlanKind.STUDY && !it.done }
         .sortedWith(compareBy({ it.epochDay ?: Long.MAX_VALUE }, { it.minute ?: 1440 }))
     val next = sessions.firstOrNull()
+    val fromAi = life.suggestions.mapNotNull { it.resultId }.toSet()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Tokens.spaceL), verticalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
         item { LifeHeader(loc(lang, "Study", "الدراسة"), lang = lang, onBack = onBack) {
             FilledIconButton(onClick = { newCourse = true }, modifier = Modifier.size(48.dp)) {
@@ -75,9 +85,13 @@ private fun StudyMain(repo: Repository, life: LifeData, lang: String, today: Loc
                         TextButton(onClick = { onAddSession(null) }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
                             Text(loc(lang, "Plan one", "حدد جلسة")) }
                     }
+                    OutlinedButton(onClick = { onChat(next?.courseId) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x99FFFFFF)), modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(loc(lang, "Study with $chatName", "ذاكر مع $chatName")) }
                 }
             }
         }
+        item { StudyAiBlock(life, lang, onPlan = { onOpen(PLAN) }, onFile = { onOpen(FILE) }) }
         item { SectionHeader(loc(lang, "Courses", "الكورسات")) }
         if (life.liveCourses.isEmpty()) item {
             GroupCard { EmptyState(Icons.Filled.School, loc(lang, "No courses yet", "لسه مفيش كورسات"),
@@ -99,7 +113,7 @@ private fun StudyMain(repo: Repository, life: LifeData, lang: String, today: Loc
             SectionHeader(loc(lang, "Planned sessions", "جلسات متحددة"))
             GroupCard { sessions.take(8).forEachIndexed { i, s ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                PlanRow(s, lang, planSubtitle(s, lang, true, today), late = (s.epochDay ?: t0) < t0,
+                PlanRow(s, lang, planSubtitle(s, lang, true, today) + if (s.id in fromAi) loc(lang, " · from AI", " · من الـ AI") else "", late = (s.epochDay ?: t0) < t0,
                     onToggle = { repo.updateLife { it.withItemDone(s.id, true) } }, onOpen = { onEditItem(s) }) } }
         }
         item { GroupCard(Modifier.padding(top = Tokens.spaceS)) {

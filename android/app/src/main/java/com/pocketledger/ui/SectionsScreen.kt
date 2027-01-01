@@ -112,6 +112,10 @@ internal fun SectionsScreen(
             }
         }
         item {
+            SectionCard(loc(lang, "Chat", "الشات"), loc(lang, "Claude, ChatGPT and Gemini", "Claude وChatGPT وGemini"), ChatTeal, Modifier.fillMaxWidth(), minHeight = 124.dp,
+                onClick = { onPlan("chats") }) { TileArt { bubbles() } }
+        }
+        item {
             SectionPair({ m -> SectionCard(loc(lang, "Money", "الفلوس"),
                 loc(lang, "Today ", "النهاردة ") + fmtMoney(Usage.spentOn(data), data.settings.currency, lang), Color(0xFF14532D), m, onClick = onMoney) {
                 TileArt { coins() } } },
@@ -180,6 +184,11 @@ private fun BoxScope.TileArt(draw: DrawScope.() -> Unit) {
 
 private fun DrawScope.block(color: Long, x: Float, y: Float, w: Float, h: Float, r: Float) =
     drawRoundRect(Color(color), Offset(x, y), Size(w, h), CornerRadius(r))
+
+private fun DrawScope.bubbles() {
+    block(0xFF1F8085, 10f, 76f, 92f, 42f, 20f); block(0xFFB5E3E4, 42f, 110f, 104f, 42f, 20f)
+    for (i in 0..2) drawCircle(Color(0xFF0C5A5E), 4.5f, Offset(78f + i * 16f, 131f))
+}
 
 private fun DrawScope.coins() {
     drawCircle(Color(0xFF2F7A4C), 44f, Offset(38f, 132f)); drawCircle(Color(0xFFA9DCB9), 30f, Offset(38f, 132f), style = Stroke(3f))

@@ -4,7 +4,8 @@
     <!-- INTERNET is used only for actions the user starts: "Check for updates"
          (GitHub Releases) and downloading the update APK, "Fetch today's rate"
          (a public exchange-rate file), and optional cloud AI with the user's
-         own keys. -->
+         own keys. With a mailbox set up, the study summary also syncs when the
+         app is opened or left. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Lets the in-app updater hand the downloaded APK to the installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -33,6 +34,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A summary shared from ChatGPT or any other app goes to the study file. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

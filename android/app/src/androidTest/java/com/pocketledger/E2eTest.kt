@@ -31,6 +31,7 @@ class E2eTest {
     private val ctx: Context = ins.targetContext
     private val repo get() = Repository.get(ctx)
     private val life get() = repo.data.value.life
+    private val hub get() = AiHub.get(ctx)
     private val today = LocalDate.now()
     private val day = today.toEpochDay()
 
@@ -44,7 +45,7 @@ class E2eTest {
     @After fun restoreFont() { shell("settings put system font_scale 1.0") }
 
     private fun reset(lang: String, theme: String = "light") {
-        repo.wipeAll()
+        repo.wipeAll(); hub.readyForTest()
         Runtime.getRuntime().run { gc(); android.util.Log.i("E2E", "memory in use ${(totalMemory() - freeMemory()) / 1_048_576} of ${maxMemory() / 1_048_576} MB") }
         repo.updateSettings(Settings(language = lang, theme = theme, onboarded = true))
         repo.updateLife { it.copy(alertsAsked = true) }
@@ -58,7 +59,7 @@ class E2eTest {
     private fun type(label: String, text: String) { rule.onNode(hasSetTextAction() and hasText(label)).performTextReplacement(text); rule.waitForIdle() }
     private fun shows(text: String) = assertTrue("\"$text\" is not on screen",
         rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty())
-    private fun section(name: String) { tap("Sections"); tap(name) }
+    private fun section(name: String) { tap("Sections"); scrollTo(hasText(name)); tap(name) }
 
     @Test fun addTaskFinishItAndUndoDelete() {
         tapIcon("Add"); tap("Task")
@@ -230,6 +231,64 @@ class E2eTest {
 
     // ---- Every screen, both languages, normal and large text ----
 
+    /** Claude, as far as the app can tell: a chat reply, a summary or a plan, by what was asked. */
+    private fun fakeClaude(asked: MutableList<String>) {
+        hub.readyForTest(ChatProvider.CLAUDE)
+        hub.transport = ChatTransport { r, _, on ->
+            asked += r.body
+            val text = when {
+                "Summarise this study chat" in r.body -> """{"title":"Gradient descent","summary":"Big steps overshoot","unclear":["Picking the rate"],"course_id":null}"""
+                "Plan the next seven days" in r.body -> """{"sessions":[{"title":"Practise the rate","date":"${today.plusDays(1)}","time":"20:00","minutes":40,"course_id":null,"why":"One example so far"}]}"""
+                else -> "Because the step **overshoots**."
+            }
+            on(JSONObject().put("type", "content_block_delta").put("delta", JSONObject().put("type", "text_delta").put("text", text)).toString())
+            on("""{"type":"message_stop"}""")
+        }
+    }
+
+    @Test fun studyChatFillsTheFileAndThePlan() {
+        val asked = mutableListOf<String>(); fakeClaude(asked)
+        section("Study"); tap("Study with Claude")
+        rule.onNode(hasSetTextAction()).performTextReplacement("Why does a big rate diverge?"); rule.waitForIdle(); tapIcon("Send")
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("Because the step overshoots.")).fetchSemanticsNodes().isNotEmpty() }
+        tapIcon("Back")
+        rule.waitUntil(10_000) { life.liveNotes.any { it.title == "Gradient descent" } }
+        scrollTo(hasText("Study file")); tap("Study file"); scrollTo(hasText("Big steps overshoot", substring = true)); shows("Picking the rate"); tapIcon("Back")
+        scrollTo(hasText("AI plan")); tap("AI plan"); tap("Make a plan for the week")
+        rule.waitUntil(10_000) { life.waitingSuggestions.isNotEmpty() }
+        assertTrue("the plan reads the study file", "Picking the rate" in asked.last())
+        assertTrue("nothing is planned before it is accepted", life.livePlan.isEmpty())
+        rule.waitForIdle(); scrollTo(hasText("Add it")); tap("Add it")
+        assertEquals("Practise the rate", life.livePlan.single().title); assertEquals(1200, life.livePlan.single().minute)
+        scrollTo(hasText("Take it back")); tap("Take it back"); assertTrue(life.livePlan.isEmpty())
+    }
+
+    @Test fun ordinaryChatStaysOutOfTheStudyFile() {
+        val asked = mutableListOf<String>(); fakeClaude(asked)
+        section("Chat"); tap("Claude")
+        rule.onNode(hasSetTextAction()).performTextReplacement("Dinner ideas?"); rule.waitForIdle(); tapIcon("Send")
+        rule.waitUntil(10_000) { hub.chats.value.single().messages.size == 2 }
+        tapIcon("Back"); shows("Dinner ideas?"); Thread.sleep(500)
+        assertEquals(1, asked.size); assertTrue(life.liveNotes.isEmpty())
+    }
+
+    @Test fun aSavedKeyIsEncryptedAndCanBeRemoved() {
+        section("Chat"); tapIcon("Links and keys"); tap("ChatGPT")
+        type("Paste the key", "sk-test-0123456789abcdefWXYZ"); tap("Save")
+        assertTrue(ChatProvider.CHATGPT in hub.ready.value); assertEquals("sk-t••••••WXYZ", hub.maskedKey(ChatProvider.CHATGPT))
+        val stored = ctx.getSharedPreferences("pocketledger_ai_keys", Context.MODE_PRIVATE).all.values.joinToString()
+        assertFalse("0123456789" in stored); assertFalse("adding a chat key must not change Money", AiKeys(ctx).hasAny())
+        tap("ChatGPT"); tap("Delete"); assertNull(hub.maskedKey(ChatProvider.CHATGPT))
+    }
+
+    @Test fun sharedSummaryGoesToTheStudyFile() {
+        rule.activityRule.scenario.onActivity { it.startActivity(android.content.Intent(android.content.Intent.ACTION_SEND).setClass(it, MainActivity::class.java)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "Confidence intervals\nWhat 95% means")) }
+        rule.waitUntil(10_000) { rule.onAllNodes(hasText("In the study file")).fetchSemanticsNodes().isNotEmpty() }
+        tap("Save"); val n = life.liveNotes.single()
+        assertEquals(listOf("Confidence intervals", "What 95% means", NoteSource.SHARED), listOf(n.title, n.summary, n.source))
+    }
+
     private fun seed(ar: Boolean) = repo.updateLife { l ->
         val (g, id) = GymData().withExerciseNamed(if (ar) "بنش بالبار المائل" else "Incline barbell bench press")
         var x = l.withNextPage(212).withWird(day, 3).withAdhkar(day, Adhkar.MORNING, true).withFasting(day + 1, true)
@@ -240,6 +299,10 @@ class E2eTest {
             .withItem(PlanItem(id = "s", title = if (ar) "المحاضرة الخامسة" else "Lecture 5", kind = PlanKind.STUDY, epochDay = day, minute = 1200, durationMin = 50))
             .withCourse(Course(id = "c", title = "CMU 11-768", subtitle = "AI Agents", goal = if (ar) "أنظمة أحسن" else "Better systems", lessons = (1..4).map { Lesson(id = "$it", title = if (ar) "المحاضرة $it" else "Lecture $it", done = it < 3, review = it == 2) }))
             .withSkill(Skill(name = if (ar) "أساسيات هندسة البرمجيات" else "Software engineering fundamentals", current = 2, target = 4, evidence = "PocketLedger"))
+            .withNote(StudyNote(title = if (ar) "الانحدار التدريجي" else "Gradient descent", summary = if (ar) "ليه الخطوة الكبيرة بتخلي الخطأ يعلى" else "Why a big step makes the error grow",
+                unclear = listOf(if (ar) "اختيار الـ learning rate" else "Picking the learning rate"), courseId = "c", epochDay = day))
+            .withSuggestions(listOf("s1", "s2").map { StudySuggestion(id = it, kind = SuggestionKind.SESSION, title = if (ar) "تمرين على الـ learning rate $it" else "Practise the learning rate $it",
+                text = if (ar) "لسه ما حلتش غير مثال واحد" else "You have solved one example so far", epochDay = day + 1, minute = 1200, durationMin = 50, courseId = "c") }).withDecision("s2", false, today)
             .withProblem(Problem(id = "p", title = if (ar) "أرقام التقييم مش ثابتة" else "Evaluation scores are unstable", attempts = listOf(Attempt(text = "temperature 0"))))
             .copy(gym = g.withRoutine(Routine(name = if (ar) "يوم الصدر" else "Push day", exerciseIds = listOf(id))).withWorkout(Workout(epochDay = day - 2, name = "Push", sets = listOf(SetEntry(id, 8, 60_000)), startedAt = 1, finishedAt = 2)))
     }
@@ -278,6 +341,11 @@ class E2eTest {
         tap(l("Evaluation scores are unstable", "أرقام التقييم مش ثابتة")); see("Problem"); back()
         open("Study", "الدراسة"); scrollTo(hasText("CMU 11-768")); tap("CMU 11-768"); see("Course"); back()
         val skills = l("Skills map", "خريطة المهارات"); scrollTo(hasText(skills)); tap(skills); see("Skills"); back()
+        val file = l("Study file", "ملف المذاكرة"); scrollTo(hasText(file)); tap(file); see("Study file"); back()
+        val plan = l("AI plan", "خطة الـ AI"); scrollTo(hasText(plan)); tap(plan); see("AI plan"); back()
+        open("Chat", "الشات"); tap(l("Claude", "Claude")); see("Chat with Claude"); back()
+        tapIcon(l("Links and keys", "الربط والمفاتيح")); see("Links")
+        val setUp = l("Set it up", "ابدأ التجهيز"); scrollTo(hasText(setUp)); tap(setUp); see("Mailbox setup"); back(); back()
         open("Gym", "الجيم"); tap(l("Start", "ابدأ")); see("Workout"); back()
         open("Your week", "أسبوعك"); open("Settings", "الإعدادات")
         tap(l("Today", "اليوم")); tapIcon(l("Add", "إضافة")); see("Add sheet")

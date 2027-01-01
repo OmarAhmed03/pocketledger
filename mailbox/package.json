@@ -12,7 +12,7 @@
   "cloudflare": {
     "bindings": {
       "OWNER_KEY": {
-        "description": "The key My Companion shows under Study, Link with Claude. Paste it here exactly."
+        "description": "The key My Companion copies under Chat, Links and keys. Paste it here exactly."
       },
       "OAUTH_KV": {
         "description": "Keeps Claude signed in. Created for you."

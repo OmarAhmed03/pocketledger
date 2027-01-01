@@ -75,7 +75,17 @@ for a public exchange-rate file from jsDelivr, falling back to
 currency-api.pages.dev; nothing about you is sent), and, if you add your own Gemini/Groq API key, for AI
 sentence parsing: then only the sentence you typed (or spoke) plus your
 account, category and person names are sent to that provider — never your
-ledger, balances, or history. Keys are stored encrypted on the device and are
+ledger, balances, or history.
+
+Chats with Claude, ChatGPT or Gemini work only after you add your own key for
+each. What you write goes from the phone straight to that provider. In a chat
+you mark as Study, and when you ask for an AI plan, your study file, courses
+and the busy hours of the week go with it, without the titles of anything that
+is not study. Chats stay in a file on the phone and are left out of backups.
+The optional [study mailbox](mailbox/README.md) runs on your own Cloudflare
+account and receives study data only.
+
+Keys are stored encrypted on the device and are
 never included in backups. SMS access is requested only if you open the SMS
 import screen, and messages are parsed on-device.
 

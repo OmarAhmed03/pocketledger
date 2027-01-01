@@ -11,7 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The user's own Gemini/Groq API keys, encrypted at rest with an AES-256-GCM
+ * The user's own API keys and mailbox password, encrypted at rest with an AES-256-GCM
  * key held in the Android Keystore (hardware-backed where available). The
  * ciphertext lives in private SharedPreferences; plaintext keys exist only
  * in memory while a request is made. Keys are never exported in backups.
@@ -20,25 +20,28 @@ class AiKeys(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun get(provider: AiProvider): String? {
-        val stored = prefs.getString(prefKey(provider), null) ?: return null
+    fun get(provider: AiProvider): String? = get(provider.name.lowercase())
+    fun set(provider: AiProvider, key: String) = set(provider.name.lowercase(), key)
+    fun clear(provider: AiProvider) = clear(provider.name.lowercase())
+
+    /** Any other secret by name: a chat provider's key, or the mailbox address and password. */
+    fun get(name: String): String? {
+        val stored = prefs.getString("ai_key_$name", null) ?: return null
         return runCatching { decrypt(stored) }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
-    fun set(provider: AiProvider, key: String) {
+    fun set(name: String, key: String) {
         val trimmed = key.trim()
-        if (trimmed.isBlank()) { clear(provider); return }
-        prefs.edit().putString(prefKey(provider), encrypt(trimmed)).apply()
+        if (trimmed.isBlank()) { clear(name); return }
+        prefs.edit().putString("ai_key_$name", encrypt(trimmed)).apply()
     }
 
-    fun clear(provider: AiProvider) {
-        prefs.edit().remove(prefKey(provider)).apply()
+    fun clear(name: String) {
+        prefs.edit().remove("ai_key_$name").apply()
     }
 
     fun hasAny(): Boolean =
         AiProvider.entries.any { get(it) != null }
-
-    private fun prefKey(provider: AiProvider) = "ai_key_${provider.name.lowercase()}"
 
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
