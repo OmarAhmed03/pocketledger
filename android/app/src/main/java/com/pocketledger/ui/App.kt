@@ -1,5 +1,8 @@
 package com.pocketledger.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -23,7 +26,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -310,11 +312,15 @@ fun PocketApp(
                 }
             }
 
+            // Screens that start with a picture run it up behind the status bar.
+            val pictureOnTop = remember { mutableStateOf(true) }
+            val bleeds = section == Section.TODAY || (section == Section.WORSHIP && worshipDest != WorshipDest.SETTINGS)
+            StatusBarIcons(light = isDarkTheme() || (overlay == null && bleeds && pictureOnTop.value))
             Box(Modifier.fillMaxSize()) {
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        LifeTheme { NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                             sectionSpecs.take(2).forEach { spec -> SectionNavItem(spec, section, lang, ::openSection) }
                             // Prominent centre Add action.
                             Box(
@@ -325,7 +331,7 @@ fun PocketApp(
                                     modifier = Modifier
                                         .offset(y = (-6).dp)
                                         .size(56.dp)
-                                        .clip(CircleShape)
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(MaterialTheme.colorScheme.primary)
                                         .clickable {
                                             // In Money, + stays the one-tap expense it always was.
@@ -344,14 +350,16 @@ fun PocketApp(
                                 }
                             }
                             sectionSpecs.drop(2).forEach { spec -> SectionNavItem(spec, section, lang, ::openSection) }
-                        }
+                        } }
                     },
                 ) { padding ->
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .padding(padding),
+                            .padding(bottom = padding.calculateBottomPadding()),
                     ) {
+                        val top = padding.calculateTopPadding()
+                        if (section == Section.MONEY) Spacer(Modifier.height(top))
                         if (section == Section.MONEY && settings.sampleData) {
                             SampleDataBanner(
                                 lang = lang,
@@ -377,7 +385,7 @@ fun PocketApp(
                             },
                             label = "section",
                         ) { (shown, current) ->
-                            when (shown) {
+                            SectionFrame(money = shown == Section.MONEY, pictureOnTop) { when (shown) {
                                 Section.TODAY -> TodayScreen(
                                     repo = repo, lang = lang,
                                     onOpenWorship = { openWorship(WorshipDest.MAIN) },
@@ -387,8 +395,10 @@ fun PocketApp(
                                     onEditItem = { openItem(it) },
                                     fixedNow = fixedNow,
                                 )
-                                Section.WORSHIP -> WorshipSection(repo, lang, worshipDest, { worshipDest = it }, fixedNow)
-                                Section.SECTIONS -> when (val dest = sectionsDest) {
+                                Section.WORSHIP -> Box(Modifier.padding(top = if (worshipDest == WorshipDest.SETTINGS) top else 0.dp)) {
+                                    WorshipSection(repo, lang, worshipDest, { worshipDest = it }, fixedNow)
+                                }
+                                Section.SECTIONS -> Box(Modifier.padding(top = top)) { when (val dest = sectionsDest) {
                                     null -> SectionsScreen(
                                         repo = repo, lang = lang,
                                         onMoney = { openMoney(Tab.HOME) },
@@ -411,7 +421,7 @@ fun PocketApp(
                                         onBack = { sectionsDest = null }, onAdd = { newItem(dest) },
                                         onEdit = { editingItem = it },
                                     )
-                                }
+                                } }
                                 Section.MONEY ->
                                 when (current) {
                                     Tab.HOME -> HomeScreen(
@@ -442,12 +452,12 @@ fun PocketApp(
                                     Tab.REPORTS -> ReportsScreen(repo, lang)
                                     Tab.MORE -> MoreScreen(repo, lang)
                                 }
-                            }
+                            } }
                         }
                     }
                 }
 
-                if (showAddSheet) AddSheet(
+                if (showAddSheet) LifeTheme { AddSheet(
                     lang = lang, onDismiss = { showAddSheet = false },
                     onMoney = { type ->
                         showAddSheet = false
@@ -469,9 +479,9 @@ fun PocketApp(
                         if (r.moneyText.isNotBlank()) overlay = Overlay.Add(TxType.EXPENSE, sentence = r.moneyText, sentenceSource = "nl")
                         else showMessage(S.t("saved_tx", lang))
                     },
-                )
+                ) }
                 editingItem?.let { item ->
-                    key(item.id) {
+                    key(item.id) { LifeTheme {
                         PlanItemDialog(
                             initial = item, isNew = item.title.isEmpty(), lang = lang,
                             today = fixedNow?.toLocalDate() ?: LocalDate.now(),
@@ -479,7 +489,7 @@ fun PocketApp(
                             onSave = { saved -> repo.updateLife { it.withItem(saved) }; editingItem = null },
                             onDelete = { editingItem = null; deleteItemWithUndo(item) },
                         )
-                    }
+                    } }
                 }
 
                 AnimatedVisibility(
@@ -535,6 +545,16 @@ fun PocketApp(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Money keeps the look it had; every other section gets the new one. */
+@Composable
+private fun SectionFrame(money: Boolean, pictureOnTop: MutableState<Boolean>, content: @Composable () -> Unit) {
+    if (money) content() else LifeTheme {
+        CompositionLocalProvider(LocalPictureOnTop provides pictureOnTop) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() }
         }
     }
 }

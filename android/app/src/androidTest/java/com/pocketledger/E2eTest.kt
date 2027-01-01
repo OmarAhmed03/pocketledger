@@ -102,7 +102,7 @@ class E2eTest {
 
     @Test fun quranPagesAndPosition() {
         tap("Worship"); scrollTo(hasText("Quran wird")); tap("Quran wird")
-        repeat(3) { tapIcon("One more page") }; tapIcon("One page less")
+        repeat(3) { tap("Read a page") }; tapIcon("One page less")
         assertEquals(2, life.day(day).wirdPages); assertEquals(3, life.nextPage)
         tap("Change"); type("Next page to read (1 to 604)", "212"); tap("Save")
         assertEquals(212, life.nextPage); assertEquals(2, life.day(day).wirdPages); shows("Yunus")

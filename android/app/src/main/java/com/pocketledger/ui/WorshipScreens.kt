@@ -1,10 +1,31 @@
 package com.pocketledger.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,9 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -102,7 +121,7 @@ fun WorshipSection(
     val back = { onDest(WorshipDest.MAIN) }
     val now by rememberNow(fixedNow)
     when (dest) {
-        WorshipDest.MAIN -> WorshipMain(repo, lang, now, onDest)
+        WorshipDest.MAIN -> WorshipMain(repo, lang, now, animate = fixedNow == null, onDest)
         WorshipDest.QURAN -> QuranScreen(repo, lang, now.toLocalDate(), back)
         WorshipDest.TASBEEH -> TasbeehScreen(lang, back)
         WorshipDest.SETTINGS -> WorshipSettingsScreen(repo, lang, now.toLocalDate(), back)
@@ -115,7 +134,7 @@ fun WorshipSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorshipMain(repo: Repository, lang: String, now: LocalDateTime, onDest: (WorshipDest) -> Unit) {
+private fun WorshipMain(repo: Repository, lang: String, now: LocalDateTime, animate: Boolean, onDest: (WorshipDest) -> Unit) {
     val data by repo.data.collectAsState()
     val life = data.life
     val today = now.toLocalDate()
@@ -130,50 +149,70 @@ private fun WorshipMain(repo: Repository, lang: String, now: LocalDateTime, onDe
         mutableStateOf(Prayer.all.lastOrNull { (daysBack > 0 || times.getValue(it) <= nowMinute) && it !in log.prayers })
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Tokens.spaceL)) {
-        item(key = "header") {
-            LifeHeader(loc(lang, "Worship", "العبادات"),
-                "${longDate(date, lang)} · ${Hijri.of(date, life.hijriOffset).label(lang)}", lang) {
-                OutlinedIconButton(onClick = { onDest(WorshipDest.SETTINGS) }, modifier = Modifier.size(48.dp)) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
+        item(key = "sky") {
+            PrayerHero(life, now, lang, animate, action = {
+                IconButton(onClick = { onDest(WorshipDest.SETTINGS) }, modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x33000000))) {
                     Icon(Icons.Filled.Settings, contentDescription = loc(lang, "Prayer time settings", "إعدادات المواقيت"))
                 }
-            }
-            if (daysBack > 0) TextButton(onClick = { daysBack = 0 }) { Text(loc(lang, "Back to today", "ارجع للنهاردة")) }
-            Spacer(Modifier.height(Tokens.spaceS))
-        }
-        item(key = "prayers") {
-            GroupCard {
-                Prayer.all.forEach { key ->
-                    val minute = times.getValue(key)
-                    val passed = daysBack > 0 || minute <= nowMinute
-                    PrayerRow(
-                        Prayer.name(key, date, lang), Digits.time(minute, lang), log.prayers[key], passed,
-                        wait = if (!passed && Prayer.all.firstOrNull { times.getValue(it) > nowMinute } == key)
-                            Digits.until(minute - nowMinute, lang) else null,
-                        open = open == key, lang = lang, onToggle = { open = if (open == key) null else key },
-                        onPick = { s -> repo.updateLife { it.withPrayer(epochDay, key, s) }; if (s != null) open = null },
-                    )
+            }, below = {
+                Column(Modifier.padding(horizontal = Tokens.spaceM).padding(bottom = Tokens.spaceL), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (daysBack > 0) Row(Modifier.fillMaxWidth().padding(start = Tokens.spaceS), verticalAlignment = Alignment.CenterVertically) {
+                        Text(longDate(date, lang), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { daysBack = 0 }, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFE09A))) {
+                            Text(loc(lang, "Back to today", "ارجع للنهاردة")) }
+                    }
+                    val flicker = rememberFlicker()
+                    CappedTextScale(1.15f) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Prayer.all.forEachIndexed { i, key ->
+                                val minute = times.getValue(key)
+                                val passed = daysBack > 0 || minute <= nowMinute
+                                val status = log.prayers[key]
+                                PrayerLamp(Prayer.name(key, date, lang), Digits.time(minute, lang, marker = false),
+                                    status?.let { PrayerStatus.name(it, lang) } ?: if (passed) loc(lang, "Log it", "سجّلها") else null,
+                                    status, passed, open == key, swingAll = log.prayers.size == Prayer.all.size, index = i, flicker = flicker,
+                                    onClick = { open = if (open == key) null else key }, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    val shown = open?.takeIf { daysBack > 0 || times.getValue(it) <= nowMinute }
+                    AnimatedVisibility(shown != null) {
+                        PrayerStatusPicker(shown?.let { log.prayers[it] }, lang, onDark = true, modifier = Modifier.padding(top = Tokens.spaceM), onPick = { s ->
+                            shown?.let { key -> repo.updateLife { it.withPrayer(epochDay, key, s) } }
+                            if (s != null) open = null
+                        })
+                    }
+                    val n = log.prayers.size
+                    Text(if (n == Prayer.all.size) loc(lang, "All five logged. May Allah accept them.", "الخمس صلوات اتسجّلوا. تقبّل الله")
+                        else loc(lang, "$n of 5 logged", "سجّلت ${Digits.of(n, "ar")} من ٥"),
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Tokens.spaceS))
                 }
+            }) {
+                Text(loc(lang, "Worship", "العبادات"), style = MaterialTheme.typography.bodyMedium)
+                Text("${longDate(today, lang)} · ${Hijri.of(today, life.hijriOffset).label(lang)}", style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (daysBack == 0) {
             item(key = "daily") {
-                SectionHeader(loc(lang, "Wird and adhkar", "الورد والأذكار"))
-                GroupCard {
-                    WirdRow(life, lang) { onDest(WorshipDest.QURAN) }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(Modifier.padding(horizontal = Tokens.spaceL).padding(top = Tokens.spaceL)) {
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Tokens.spaceM)) {
+                        WirdTile(life, epochDay, lang, Modifier.weight(1f).fillMaxHeight()) { onDest(WorshipDest.QURAN) }
+                        TasbeehTile(lang, Modifier.weight(1f).fillMaxHeight()) { onDest(WorshipDest.TASBEEH) }
+                    }
+                    SectionHeader(loc(lang, "Adhkar", "الأذكار"))
                     AdhkarRows(repo, life, epochDay, lang)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    LifeRow(Icons.Filled.TouchApp, prayTone(), loc(lang, "Tasbeeh after prayer", "تسبيح بعد الصلاة"),
-                        loc(lang, "33 · 33 · 34", "٣٣ · ٣٣ · ٣٤"), onClick = { onDest(WorshipDest.TASBEEH) }, chevron = true)
                 }
             }
-            item(key = "fasting") { FastingCard(repo, life, today, lang) }
+            item(key = "fasting") { Column(Modifier.padding(horizontal = Tokens.spaceL)) { FastingCard(repo, life, today, lang) } }
         }
         item(key = "week") {
-            SectionHeader(loc(lang, "Last 7 days", "آخر ٧ أيام"))
-            AppCard(Modifier.fillMaxWidth()) {
-                WeekGrid(life, today, daysBack, lang) { daysBack = it }
+            Column(Modifier.padding(horizontal = Tokens.spaceL)) {
+                SectionHeader(loc(lang, "Last 7 days", "آخر ٧ أيام"))
+                WeekGrid(life, today, daysBack, lang) { back -> daysBack = back; scope.launch { list.animateScrollToItem(0) } }
                 Spacer(Modifier.height(Tokens.spaceM))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceL)) {
                     Legend(PrayerStatus.JAMAA, PrayerStatus.name(PrayerStatus.JAMAA, lang))
@@ -183,91 +222,71 @@ private fun WorshipMain(repo: Repository, lang: String, now: LocalDateTime, onDe
                 Spacer(Modifier.height(Tokens.spaceS))
                 Text(loc(lang, "Tap a day to log or fix it.", "دوس على يوم عشان تسجّله أو تعدّله."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(Tokens.spaceL))
             }
-            Spacer(Modifier.height(Tokens.spaceL))
         }
+    }
+    StatusBarCover(list)
     }
 }
 
 @Composable
-private fun PrayerRow(
-    name: String, time: String, status: String?, passed: Boolean, wait: String?, open: Boolean, lang: String,
-    onToggle: () -> Unit, onPick: (String?) -> Unit,
-) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth()
-                .then(if (passed) Modifier.clickable(role = Role.Button, onClick = onToggle) else Modifier)
-                .heightIn(min = 54.dp).padding(horizontal = Tokens.spaceL),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            when {
-                status != null -> StatusPill(status, lang)
-                passed -> Text(loc(lang, "Log it", "سجّلها"), style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary)
-                wait != null -> Text(wait, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End, modifier = Modifier.width(74.dp))
-        }
-        AnimatedVisibility(open && passed) {
-            PrayerStatusPicker(status, lang, onPick,
-                Modifier.padding(start = Tokens.spaceM, end = Tokens.spaceM, bottom = Tokens.spaceM))
+private fun WirdTile(life: LifeData, epochDay: Long, lang: String, modifier: Modifier, onClick: () -> Unit) {
+    val tone = prayTone(); val read = life.day(epochDay).wirdPages
+    val part by animateFloatAsState((read / life.wirdTarget.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f), tween(600), label = "wird")
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = tone.container, contentColor = tone.content, modifier = modifier) {
+        Column(Modifier.padding(Tokens.spaceL)) {
+            Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.height(Tokens.spaceS))
+            Text(loc(lang, "Quran wird", "ورد القرآن"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(loc(lang, "$read of ${Digits.pages(life.wirdTarget, "en")}",
+                "${Digits.of(read, "ar")} من ${Digits.pages(life.wirdTarget, "ar")}"), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(Tokens.spaceS))
+            LinearProgressIndicator(progress = { part }, modifier = Modifier.fillMaxWidth().height(9.dp).clip(CircleShape),
+                color = lampGold(), trackColor = tone.content.copy(alpha = 0.14f), gapSize = 0.dp, drawStopIndicator = {})
         }
     }
 }
 
-@Composable
-private fun StatusPill(status: String, lang: String) {
-    val (bg, fg) = when (status) {
-        PrayerStatus.JAMAA -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
-        PrayerStatus.ON_TIME -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        else -> prayTone().let { it.container to it.content }
-    }
-    Text(PrayerStatus.name(status, lang), style = MaterialTheme.typography.labelMedium, color = fg,
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(bg).padding(horizontal = 10.dp, vertical = 4.dp))
-}
+private val TasbeehNight = Color(0xFF0B2A26)
 
 @Composable
-private fun WirdRow(life: LifeData, lang: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Tokens.spaceL, vertical = Tokens.spaceM),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToneIcon(Icons.Filled.MenuBook, prayTone())
-        Spacer(Modifier.width(Tokens.spaceM))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row {
-                Text(loc(lang, "Quran wird", "ورد القرآن"), style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                Text(loc(lang, "Juz ${Quran.juzOf(life.nextPage)}", "الجزء ${Digits.of(Quran.juzOf(life.nextPage), "ar")}"),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            LinearProgressIndicator(progress = { life.khatmaPages / Quran.PAGES.toFloat() },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                color = prayTone().strong, trackColor = MaterialTheme.colorScheme.surfaceVariant)
-            Text(loc(lang, "${life.khatmaPages} of ${Quran.PAGES} pages",
-                "${Digits.of(life.khatmaPages, "ar")} من ${Digits.pages(Quran.PAGES, "ar")}"),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun TasbeehTile(lang: String, modifier: Modifier, onClick: () -> Unit) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = TasbeehNight, contentColor = Color.White, modifier = modifier) {
+        Column(Modifier.drawBehind {
+            // A few beads of the string, cropped by the far corner.
+            val r = 50.dp.toPx(); val at = Offset(if (rtl) 8.dp.toPx() else size.width - 8.dp.toPx(), size.height + 8.dp.toPx())
+            for (i in 0 until 16) { val a = i * kotlin.math.PI / 8
+                drawCircle(BeadGold, 7.dp.toPx(), at + Offset((r * kotlin.math.cos(a)).toFloat(), (r * kotlin.math.sin(a)).toFloat())) }
+        }.padding(Tokens.spaceL)) {
+            Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.height(Tokens.spaceS))
+            Text(loc(lang, "Tasbeeh after prayer", "تسبيح بعد الصلاة"), style = MaterialTheme.typography.titleMedium)
+            // Room for the beads.
+            Spacer(Modifier.height(46.dp))
         }
     }
 }
 
 @Composable
 private fun AdhkarRows(repo: Repository, life: LifeData, epochDay: Long, lang: String) {
-    Adhkar.all.forEachIndexed { i, key ->
-        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        val done = key in life.day(epochDay).adhkar
-        val toggle = { repo.updateLife { it.withAdhkar(epochDay, key, !done) } }
-        LifeRow(
-            when (key) { Adhkar.MORNING -> Icons.Filled.LightMode; Adhkar.EVENING -> Icons.Filled.DarkMode
-                else -> Icons.Filled.Bedtime },
-            prayTone(), Adhkar.name(key, lang),
-            if (done) loc(lang, "Done", "خلصت") else null, onClick = toggle,
-        ) { CheckSquare(done, Adhkar.name(key, lang), prayTone().strong, toggle) }
+    Column(verticalArrangement = Arrangement.spacedBy(Tokens.spaceXs)) {
+        Adhkar.all.forEach { key ->
+            val done = key in life.day(epochDay).adhkar
+            val toggle = { repo.updateLife { it.withAdhkar(epochDay, key, !done) } }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Tokens.radiusL)).background(prayTone().container)
+                .clickable(role = Role.Button, onClick = toggle).heightIn(min = 56.dp).padding(start = Tokens.spaceXs, end = Tokens.spaceL),
+                verticalAlignment = Alignment.CenterVertically) {
+                CheckSquare(done, Adhkar.name(key, lang), prayTone().strong, toggle)
+                Column(Modifier.weight(1f)) {
+                    Text(Adhkar.name(key, lang), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    if (done) Text(loc(lang, "Done", "خلصت"), style = MaterialTheme.typography.bodySmall, color = prayTone().content)
+                }
+                Icon(when (key) { Adhkar.MORNING -> Icons.Filled.LightMode; Adhkar.EVENING -> Icons.Filled.DarkMode
+                    else -> Icons.Filled.Bedtime }, contentDescription = null, tint = prayTone().content, modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }
 
@@ -314,19 +333,23 @@ private fun FastingCard(repo: Repository, life: LifeData, today: LocalDate, lang
 
 @Composable
 private fun StatusDot(status: String?, size: Int) {
-    val m = Modifier.size(size.dp).clip(CircleShape)
-    Box(when (status) {
-        PrayerStatus.JAMAA -> m.background(MaterialTheme.colorScheme.primary)
-        PrayerStatus.ON_TIME -> m.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-        null -> m.background(MaterialTheme.colorScheme.surfaceVariant)
-        else -> m.border(2.dp, prayTone().strong, CircleShape)
-    })
+    val gold = lampGold(); val empty = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(Modifier.size(size.dp)) {
+        val r = this.size.minDimension / 2
+        when (status) {
+            // In group has a halo, on time is plain, late is a ring: told apart by shape, not colour.
+            PrayerStatus.JAMAA -> { drawCircle(gold, r, alpha = 0.32f); drawCircle(gold, r * 0.72f) }
+            PrayerStatus.ON_TIME -> drawCircle(gold, r * 0.72f)
+            null -> drawCircle(empty, r * 0.72f)
+            else -> drawCircle(gold, r * 0.62f, style = Stroke(r * 0.24f))
+        }
+    }
 }
 
 @Composable
 private fun Legend(status: String, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        StatusDot(status, 12)
+        StatusDot(status, 18)
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -360,7 +383,7 @@ private fun WeekGrid(life: LifeData, today: LocalDate, selected: Int, lang: Stri
                         fontWeight = if (back == 0) FontWeight.Bold else FontWeight.Medium)
                 }
                 Prayer.all.forEach { key ->
-                    Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) { StatusDot(log.prayers[key], 20) }
+                    Box(Modifier.height(30.dp), contentAlignment = Alignment.Center) { StatusDot(log.prayers[key], 28) }
                 }
             }
         }
@@ -382,41 +405,45 @@ private fun QuranScreen(repo: Repository, lang: String, today: LocalDate, onBack
     var askPage by remember { mutableStateOf(false) }
     fun n(v: Int) = Digits.of(v, lang)
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Tokens.spaceL)) {
-        item(key = "header") {
-            LifeHeader(loc(lang, "Quran wird", "ورد القرآن"),
-                loc(lang, "${Quran.surahOf(life.nextPage, "en")} · Juz ${Quran.juzOf(life.nextPage)}",
-                    "سورة ${Quran.surahOf(life.nextPage, "ar")} · الجزء ${n(Quran.juzOf(life.nextPage))}"), lang, onBack)
-            Spacer(Modifier.height(Tokens.spaceS))
-        }
-        item(key = "today") {
-            AppCard(Modifier.fillMaxWidth()) {
-                Text(loc(lang, "Read today", "قريت النهاردة"), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth().padding(vertical = Tokens.spaceS), verticalAlignment = Alignment.CenterVertically) {
-                    StepButton(Icons.Filled.Remove, loc(lang, "One page less", "قلّل صفحة"), read > 0) {
-                        repo.updateLife { it.withWird(day, -1) } }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        // The Arabic zero is a dot, which reads as an empty screen at this size.
-                        Text(if (read == 0) loc(lang, "Not yet", "لسه") else n(read),
-                            fontSize = 40.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold)
-                        Text(loc(lang, "of ${Digits.pages(life.wirdTarget, "en")}", "من ${Digits.pages(life.wirdTarget, "ar")}"),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val list = rememberLazyListState()
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
+        item(key = "mushaf") {
+            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFF0F4A3A), Color(0xFF0B352B))))
+                    .statusBarsPadding().padding(horizontal = Tokens.spaceL).padding(top = Tokens.spaceS, bottom = Tokens.spaceM),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    DarkHeader(loc(lang, "Quran wird", "ورد القرآن"),
+                        loc(lang, "${Quran.surahOf(life.nextPage, "en")} · Juz ${Quran.juzOf(life.nextPage)}",
+                            "سورة ${Quran.surahOf(life.nextPage, "ar")} · الجزء ${n(Quran.juzOf(life.nextPage))}"), lang, onBack)
+                    Mushaf(life.nextPage, read >= life.wirdTarget, lang, Modifier.padding(vertical = Tokens.spaceM))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(loc(lang, "$read of ${Digits.pages(life.wirdTarget, "en")}", "${n(read)} من ${Digits.pages(life.wirdTarget, "ar")}"),
+                                style = MaterialTheme.typography.titleLarge)
+                            Text(if (read >= life.wirdTarget) loc(lang, "Today's wird is done", "خلصت ورد النهاردة") else loc(lang, "Read today", "قريت النهاردة"),
+                                style = MaterialTheme.typography.bodySmall, color = Color(0xFFD6E9DF))
+                        }
+                        IconButton(onClick = { repo.updateLife { it.withWird(day, -1) } }, enabled = read > 0,
+                            modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0x24FFFFFF))) {
+                            Icon(Icons.Filled.Remove, contentDescription = loc(lang, "One page less", "قلّل صفحة")) }
+                        Spacer(Modifier.width(Tokens.spaceS))
+                        Button(onClick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); repo.updateLife { it.withWird(day, 1) } },
+                            colors = ButtonDefaults.buttonColors(containerColor = BeadGold, contentColor = OnGold),
+                            contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(loc(lang, "Read a page", "قريت صفحة")) }
                     }
-                    StepButton(Icons.Filled.Add, loc(lang, "One more page", "زوّد صفحة"), true) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        repo.updateLife { it.withWird(day, 1) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(loc(lang, "Next: page ${life.nextPage}", "واقف عند صفحة ${n(life.nextPage)}"),
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { askPage = true }, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFE09A))) {
+                            Text(loc(lang, "Change", "غيّر مكاني")) }
                     }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(loc(lang, "Next: page ${life.nextPage}", "واقف عند صفحة ${n(life.nextPage)}"),
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { askPage = true }) { Text(loc(lang, "Change", "غيّر مكاني")) }
                 }
             }
         }
         item(key = "khatma") {
+            Column(Modifier.padding(horizontal = Tokens.spaceL)) {
             Row(Modifier.fillMaxWidth().padding(top = Tokens.spaceL, bottom = Tokens.spaceS), verticalAlignment = Alignment.CenterVertically) {
                 Text(loc(lang, "Khatma", "الختمة"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Text(loc(lang, "${Digits.pages(Quran.PAGES - life.khatmaPages, "en")} left",
@@ -424,13 +451,14 @@ private fun QuranScreen(repo: Repository, lang: String, today: LocalDate, onBack
                     if (life.khatmas > 0) loc(lang, " · ${life.khatmas} completed", " · ختمت ${n(life.khatmas)}") else "",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            AppCard(Modifier.fillMaxWidth()) { JuzGrid(life, lang) }
+            JuzGrid(life, lang)
+            }
         }
         item(key = "plan") {
             val finish = Quran.finishDate(life, today)
             val ramadan = Hijri.nextRamadan(today, life.hijriOffset)
-            SectionHeader(loc(lang, "Pages a day", "كام صفحة في اليوم؟"))
-            AppCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = Tokens.spaceL)) {
+                SectionHeader(loc(lang, "Pages a day", "كام صفحة في اليوم؟"))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
                     (listOf(2, 5, 10, 20) + life.wirdTarget).distinct().sorted().forEach { t ->
                         FilterChip(life.wirdTarget == t, { repo.updateLife { it.copy(wirdTarget = t) } }, { Text(n(t)) },
@@ -453,43 +481,45 @@ private fun QuranScreen(repo: Repository, lang: String, today: LocalDate, onBack
             }
         }
         item(key = "week") {
-            SectionHeader(loc(lang, "Last 7 days", "آخر ٧ أيام"))
-            AppCard(Modifier.fillMaxWidth()) { WirdBars(life, today, lang) }
-            Spacer(Modifier.height(Tokens.spaceL))
+            Column(Modifier.padding(horizontal = Tokens.spaceL)) {
+                SectionHeader(loc(lang, "Last 7 days", "آخر ٧ أيام"))
+                WirdBars(life, today, lang)
+                Spacer(Modifier.height(Tokens.spaceL))
+            }
         }
+    }
+    StatusBarCover(list)
     }
     if (askPage) PageDialog(life.nextPage, lang, onDismiss = { askPage = false }) { p ->
         repo.updateLife { it.withNextPage(p) }; askPage = false
     }
 }
 
+/** Title row over a dark picture. */
 @Composable
-private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(56.dp)) {
-        Icon(icon, contentDescription = label)
+private fun DarkHeader(title: String, subtitle: String?, lang: String, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = S.t("back", lang)) }
+        Spacer(Modifier.width(Tokens.spaceXs))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFD6E9DF))
+        }
+        action()
     }
 }
 
+/** Thirty niches; the one being read fills as its pages are. */
 @Composable
 private fun JuzGrid(life: LifeData, lang: String) {
-    val tone = prayTone()
-    val onStrong = if (isDarkTheme()) Color(0xFF2E2405) else Color.White
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         for (rowIndex in 0 until 3) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for (col in 1..10) {
                 val juz = rowIndex * 10 + col
+                val first = Quran.juzFirstPage(juz)
                 val last = if (juz == 30) Quran.PAGES else Quran.juzFirstPage(juz + 1) - 1
-                val done = life.khatmaPages >= last
-                val current = !done && Quran.juzOf(life.nextPage) == juz
-                Box(
-                    Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(8.dp))
-                        .background(if (done) tone.strong else if (current) tone.container else MaterialTheme.colorScheme.surfaceVariant)
-                        .then(if (current) Modifier.border(2.dp, tone.strong, RoundedCornerShape(8.dp)) else Modifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(Digits.of(juz, lang), style = MaterialTheme.typography.labelMedium,
-                        color = if (done) onStrong else if (current) tone.content else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                JuzNiche(juz, ((life.khatmaPages - first + 1) / (last - first + 1).toFloat()).coerceIn(0f, 1f), lang, Modifier.weight(1f))
             }
         }
     }
@@ -505,8 +535,7 @@ private fun WirdBars(life: LifeData, today: LocalDate, lang: String) {
                 Text(Digits.of(p, lang), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
                 Box(Modifier.width(24.dp).height((56f * p / max).dp.coerceAtLeast(3.dp)).clip(RoundedCornerShape(6.dp))
-                    .background(if (p == 0) MaterialTheme.colorScheme.outline else if (d == today) MaterialTheme.colorScheme.primary
-                        else prayTone().strong))
+                    .background(if (p == 0) MaterialTheme.colorScheme.outline else if (d == today) MaterialTheme.colorScheme.primary else lampGold()))
                 Spacer(Modifier.height(4.dp))
                 Text(dayShort(d, lang), style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (d == today) FontWeight.Bold else FontWeight.Medium)
@@ -557,65 +586,60 @@ private fun TasbeehScreen(lang: String, onBack: () -> Unit) {
     val count = total - step * 33
     val goal = tasbeehGoal[step]
     val finished = total >= 100
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val fill = MaterialTheme.colorScheme.primary
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
-
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(Tokens.spaceL),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        item(key = "header") {
-            LifeHeader(loc(lang, "After prayer", "بعد الصلاة"), null, lang, onBack) {
-                TextButton(onClick = { total = 0 }) { Text(loc(lang, "Start over", "من الأول")) }
-            }
+    val picture = LocalPictureOnTop.current
+    LaunchedEffect(Unit) { picture.value = true }
+    val tap = {
+        if (!finished) {
+            total++
+            // A stronger buzz when a phrase is complete, so it works without looking.
+            haptics.performHapticFeedback(if (total == 33 || total == 66 || total == 100)
+                HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
         }
-        item(key = "counter") {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.spaceXl),
-                modifier = Modifier.fillMaxWidth().padding(vertical = Tokens.spaceL)) {
-                Text(if (lang == "ar") tasbeehAr[step] else tasbeehEn[step], fontSize = 30.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
-                Surface(
-                    onClick = {
-                        if (!finished) {
-                            total++
-                            // A stronger buzz when a phrase is complete, so it works without looking.
-                            haptics.performHapticFeedback(if (total == 33 || total == 66 || total == 100)
-                                HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
+    }
+
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        Column(Modifier.fillMaxSize().background(TasbeehNight).statusBarsPadding().padding(Tokens.spaceS)) {
+            DarkHeader(loc(lang, "After prayer", "بعد الصلاة"), null, lang, onBack) {
+                TextButton(onClick = { total = 0 }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                    Text(loc(lang, "Start over", "من الأول")) }
+            }
+            // The whole middle of the screen counts, so it can be used without aiming.
+            Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                .clickable(role = Role.Button, onClick = tap).semantics { contentDescription = loc(lang, "Count", "سبّح") }
+                .padding(Tokens.spaceS),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                AnimatedContent(step, transitionSpec = {
+                    (fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 4 }).togetherWith(fadeOut(tween(150)))
+                }, label = "phrase") { i ->
+                    if (lang == "ar") Text(tasbeehAr[i], fontFamily = Amiri, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 64.sp)
+                    else Text(tasbeehEn[i], style = MaterialTheme.typography.displaySmall)
+                }
+                Spacer(Modifier.height(Tokens.spaceM))
+                Misbaha(count, goal, total, Modifier.weight(1f, fill = false).widthIn(max = 340.dp).aspectRatio(1f)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        // The Arabic zero is a dot, which reads as an empty ring at this size.
+                        CappedTextScale(1.15f) {
+                            if (count == 0) Text(if (total == 0) loc(lang, "Start", "ابدأ") else loc(lang, "Go on", "كمّل"), fontSize = 40.sp, lineHeight = 84.sp,
+                                style = MaterialTheme.typography.displaySmall)
+                            else Text(Digits.of(count, lang), fontSize = 72.sp, lineHeight = 84.sp, style = MaterialTheme.typography.displaySmall)
                         }
-                    },
-                    shape = CircleShape, color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.size(260.dp).semantics { contentDescription = loc(lang, "Count", "سبّح") },
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Canvas(Modifier.fillMaxSize().padding(8.dp)) {
-                            val w = 12.dp.toPx()
-                            val box = Size(size.width - w, size.height - w)
-                            val at = Offset(w / 2, w / 2)
-                            drawArc(track, 0f, 360f, false, at, box, style = Stroke(w))
-                            if (count > 0) drawArc(fill, -90f, direction * 360f * count / goal, false, at, box,
-                                style = Stroke(w, cap = StrokeCap.Round))
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(Digits.of(count, lang), fontSize = 72.sp, lineHeight = 84.sp, fontWeight = FontWeight.Bold)
-                            Text(loc(lang, "of $goal", "من ${Digits.of(goal, "ar")}"), style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text(loc(lang, "of $goal", "من ${Digits.of(goal, "ar")}"), style = MaterialTheme.typography.bodyMedium, color = Color(0xFFD6E9DF))
                     }
                 }
+                Spacer(Modifier.height(Tokens.spaceM))
                 Text(if (finished) loc(lang, "Done. May Allah accept it.", "تقبّل الله")
-                    else loc(lang, "Tap anywhere in the circle", "اضغط في أي حتة في الدايرة"),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else loc(lang, "Tap anywhere", "اضغط في أي حتة"), style = MaterialTheme.typography.bodyMedium)
             }
-        }
-        item(key = "steps") {
-            GroupCard {
-                tasbeehGoal.forEachIndexed { i, g ->
-                    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = Tokens.spaceL),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (lang == "ar") tasbeehAr[i] else tasbeehEn[i], style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (i == step) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-                        val done = (total - i * 33).coerceIn(0, g)
-                        Text(loc(lang, "$done of $g", "${Digits.of(done, "ar")} من ${Digits.of(g, "ar")}"),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().padding(Tokens.spaceXs).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Tokens.spaceS)) {
+                CappedTextScale(1.15f) {
+                    tasbeehGoal.forEachIndexed { i, g ->
+                        val on = i == step && !finished; val done = (total - i * 33).coerceIn(0, g)
+                        Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(if (on) BeadGold else Color(0x17FFFFFF))
+                            .padding(horizontal = Tokens.spaceXs, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            val ink = if (on) OnGold else Color.White
+                            Text(if (lang == "ar") tasbeehAr[i] else tasbeehEn[i], style = MaterialTheme.typography.labelLarge, color = ink, textAlign = TextAlign.Center)
+                            Text(loc(lang, "$done of $g", "${Digits.of(done, "ar")} من ${Digits.of(g, "ar")}"), style = MaterialTheme.typography.labelMedium, color = ink)
+                        }
                     }
                 }
             }
