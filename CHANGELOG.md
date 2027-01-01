@@ -36,6 +36,13 @@ it installs over earlier versions and keeps the ledger.
   Today and Worship open on a sky that follows the day's prayer times. Logging
   a prayer lights its lamp, tasbeeh turns a string of beads, and a page read
   turns in the mushaf. Turning off animations on the phone stops all of it.
+- **Chat** — talk to Claude, ChatGPT or Gemini with your own API key, on a
+  light or a strong model. Replies keep coming while you look elsewhere.
+- **Study file and AI plan** — chats marked Study are summarised into one file,
+  next to summaries shared from ChatGPT or any app. An assistant reads it and
+  proposes sessions, each with its reason; they join the plan only when accepted.
+- **Study mailbox** — an optional service on your own Cloudflare account that
+  lets the Claude app read the study file and leave suggestions.
 - **Navigation** — Today, Money, Worship, Sections. In Money, + is still a
   one-tap expense; elsewhere it offers everything you can add.
 - The JSON backup includes the new data; older backups still import.

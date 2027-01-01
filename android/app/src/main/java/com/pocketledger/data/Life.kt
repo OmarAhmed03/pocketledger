@@ -135,6 +135,8 @@ data class LifeData(
     val notifyPrayers: Set<String> = emptySet(),
     val notifyPlan: Boolean = false,
     val alertsAsked: Boolean = false, // the "turn on alerts" card was answered
+    val notes: List<StudyNote> = emptyList(),           // the study file
+    val suggestions: List<StudySuggestion> = emptyList(),    // from assistants; nothing applies before it is accepted
 ) {
     fun day(epochDay: Long): DayLog = days.firstOrNull { it.epochDay == epochDay } ?: DayLog(epochDay)
     val livePlan: List<PlanItem> get() = plan.filter { !it.deleted }

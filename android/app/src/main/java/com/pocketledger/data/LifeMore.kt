@@ -289,6 +289,12 @@ internal object MoreCodec {
             "cause" to p.cause, "fix" to p.fix, "openedDay" to p.openedDay, "closedAt" to p.closedAt, "updatedAt" to p.updatedAt,
             "deleted" to p.deleted, "attempts" to p.attempts.arr { obj("id" to it.id, "text" to it.text, "helped" to it.helped,
                 "epochDay" to it.epochDay) }) })
+        o.put("notes", l.notes.arr { n -> obj("id" to n.id, "title" to n.title, "summary" to n.summary, "unclear" to n.unclear.arr { it },
+            "courseId" to n.courseId, "source" to n.source, "epochDay" to n.epochDay, "chatId" to n.chatId, "updatedAt" to n.updatedAt, "deleted" to n.deleted) })
+        o.put("suggestions", l.suggestions.arr { s -> obj("id" to s.id, "kind" to s.kind, "title" to s.title, "text" to s.text,
+            "courseId" to s.courseId, "lessonId" to s.lessonId, "skillId" to s.skillId, "review" to s.review, "level" to s.level,
+            "epochDay" to s.epochDay, "minute" to s.minute, "durationMin" to s.durationMin, "items" to s.items.arr { it }, "source" to s.source,
+            "createdAt" to s.createdAt, "decidedAt" to s.decidedAt, "accepted" to s.accepted, "resultId" to s.resultId) })
         o.put("focus", l.focus.arr { obj("id" to it.id, "epochDay" to it.epochDay, "minutes" to it.minutes, "kind" to it.kind, "refId" to it.refId) })
         l.activeFocus?.let { o.put("activeFocus", obj("kind" to it.kind, "refId" to it.refId, "title" to it.title,
             "startedAt" to it.startedAt, "targetMin" to it.targetMin)) }
@@ -315,6 +321,14 @@ internal object MoreCodec {
         problems = o.list("problems").filter { it.str("title").isNotBlank() }.map { p -> Problem(p.id(), p.str("title"), p.str("detail"),
             p.strN("itemId"), p.list("attempts").map { Attempt(it.id(), it.str("text"), it.optBoolean("helped"), it.optLong("epochDay")) },
             p.str("cause"), p.str("fix"), p.optLong("openedDay"), p.longN("closedAt"), p.optLong("updatedAt"), p.optBoolean("deleted")) },
+        notes = o.list("notes").filter { it.str("title").isNotBlank() }.map { StudyNote(it.id(), it.str("title"), it.str("summary"), it.strings("unclear"),
+            it.strN("courseId"), it.str("source").takeIf { s -> s in NoteSource.all } ?: NoteSource.SHARED, it.optLong("epochDay"), it.strN("chatId"),
+            it.optLong("updatedAt"), it.optBoolean("deleted")) },
+        suggestions = o.list("suggestions").filter { it.str("kind") in SuggestionKind.all && it.str("title").isNotBlank() }.map { StudySuggestion(it.id(), it.str("kind"),
+            it.str("title"), it.str("text"), it.strN("courseId"), it.strN("lessonId"), it.strN("skillId"), it.optBoolean("review"), it.optInt("level"),
+            it.longN("epochDay"), it.longN("minute")?.toInt()?.coerceIn(0, 1439), it.longN("durationMin")?.toInt(), it.strings("items"),
+            it.str("source").takeIf { s -> s in NoteSource.all } ?: NoteSource.CLAUDE_APP, it.optLong("createdAt"), it.longN("decidedAt"),
+            it.optBoolean("accepted"), it.strN("resultId")) },
         focus = o.list("focus").map { FocusLog(it.id(), it.optLong("epochDay"), it.optInt("minutes").coerceAtLeast(0), it.str("kind"), it.strN("refId")) },
         activeFocus = o.optJSONObject("activeFocus")?.let { ActiveFocus(it.str("kind"), it.strN("refId"), it.str("title"),
             it.optLong("startedAt"), it.optInt("targetMin", 25).coerceIn(1, 600)) },

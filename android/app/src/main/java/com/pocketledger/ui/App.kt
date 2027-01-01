@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -59,15 +61,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.pocketledger.data.AiHub
 import com.pocketledger.data.Fx
+import com.pocketledger.data.NoteSource
+import com.pocketledger.data.StudyNote
+import com.pocketledger.data.withNote
 import com.pocketledger.data.FocusLog
 import com.pocketledger.data.PlanItem
 import com.pocketledger.data.PlanKind
@@ -87,6 +95,14 @@ import kotlinx.coroutines.withContext
 
 /** Bottom bar. */
 private enum class Section { TODAY, MONEY, WORSHIP, SECTIONS }
+
+/** The first line names it when it is short enough to be a title. */
+internal fun sharedNote(text: String, today: LocalDate): StudyNote {
+    val t = text.trim().take(6000)
+    val first = t.lineSequence().first().trim().trimStart('#', ' ').replace("**", "")
+    val named = first.length in 1..80 && '\n' in t
+    return StudyNote(title = if (named) first else "", summary = if (named) t.substringAfter('\n').trim() else t, source = NoteSource.SHARED, epochDay = today.toEpochDay())
+}
 
 /** Inside Money: what used to be the whole app. */
 private enum class Tab { HOME, ACTIVITY, REPORTS, MORE }
@@ -129,6 +145,9 @@ fun PocketApp(
     // From a notification or widget: a Section name or "ADD".
     openTarget: String? = null,
     openNonce: Int = 0,
+    // Text shared from another app, for the study file.
+    shared: String? = null,
+    onSharedDone: () -> Unit = {},
 ) {
     val data by repo.data.collectAsState()
     val settings = data.settings
@@ -146,8 +165,10 @@ fun PocketApp(
     var tabName by rememberSaveable { mutableStateOf(if (startsInMoney) initialTabName!! else Tab.HOME.name) }
     val tab = runCatching { Tab.valueOf(tabName) }.getOrDefault(Tab.HOME)
     var worshipDest by rememberSaveable { mutableStateOf(WorshipDest.MAIN) }
-    // Inside Sections: a PlanKind, "gym", "review", "settings", or null for the grid.
+    // Inside Sections: a PlanKind, "gym", "chats", "review", "settings", or null for the grid.
     var sectionsDest by rememberSaveable { mutableStateOf<String?>(null) }
+    // A chat opened from Study: its id or "links". Going back returns to Study, which stays as it was.
+    var studyChat by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
     val today = fixedNow?.toLocalDate() ?: LocalDate.now()
     LaunchedEffect(openNonce) {
@@ -163,7 +184,7 @@ fun PocketApp(
         // Tapping the current section again goes back to its first screen.
         if (target == section && target == Section.MONEY) tabName = Tab.HOME.name
         if (target == Section.WORSHIP) worshipDest = WorshipDest.MAIN
-        if (target == Section.SECTIONS) { sectionsDest = null; workItemId = null }
+        if (target == Section.SECTIONS) { sectionsDest = null; workItemId = null; studyChat = null }
         sectionName = target.name
     }
     fun openItem(item: PlanItem) {
@@ -356,7 +377,8 @@ fun PocketApp(
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .padding(bottom = padding.calculateBottomPadding()),
+                            .padding(bottom = padding.calculateBottomPadding())
+                            .consumeWindowInsets(PaddingValues(bottom = padding.calculateBottomPadding())),
                     ) {
                         val top = padding.calculateTopPadding()
                         if (section == Section.MONEY) Spacer(Modifier.height(top))
@@ -409,13 +431,19 @@ fun PocketApp(
                                         onSettings = { sectionsDest = "settings" },
                                         fixedNow = fixedNow,
                                     )
+                                    "chats" -> ChatSection(AiHub.get(LocalContext.current), repo, lang, null) { sectionsDest = null }
                                     "settings" -> SettingsScreen(repo, lang) { sectionsDest = null }
                                     "review" -> ReviewScreen(repo, lang, today) { sectionsDest = null }
                                     "gym" -> GymSection(repo, lang, today) { sectionsDest = null }
                                     PlanKind.WORK -> WorkSection(repo, lang, today, workItemId, { workItemId = it },
                                         onBack = { sectionsDest = null }, onAdd = { newItem(PlanKind.WORK) }, onEditItem = { editingItem = it })
-                                    PlanKind.STUDY -> StudySection(repo, lang, today, onBack = { sectionsDest = null },
-                                        onAddSession = { newItem(PlanKind.STUDY, it) }, onEditItem = { editingItem = it })
+                                    PlanKind.STUDY -> {
+                                        val kept = rememberSaveableStateHolder()
+                                        val chat = studyChat
+                                        if (chat != null) ChatSection(AiHub.get(LocalContext.current), repo, lang, chat) { studyChat = null }
+                                        else kept.SaveableStateProvider("study") { StudySection(repo, lang, today, onBack = { sectionsDest = null },
+                                            onAddSession = { newItem(PlanKind.STUDY, it) }, onEditItem = { editingItem = it }, onChat = { studyChat = it }) }
+                                    }
                                     else -> PlanListScreen(
                                         repo, lang, dest, today,
                                         onBack = { sectionsDest = null }, onAdd = { newItem(dest) },
@@ -480,6 +508,11 @@ fun PocketApp(
                         else showMessage(S.t("saved_tx", lang))
                     },
                 ) }
+                if (shared != null) key(shared) { LifeTheme {
+                    val note = remember { sharedNote(shared, today) }
+                    NoteDialog(note, data.life, lang, onSharedDone, onDelete = null) { n ->
+                        repo.updateLife { it.withNote(n) }; onSharedDone(); showMessage(loc(lang, "Added to the study file", "اتضاف لملف المذاكرة")) }
+                } }
                 editingItem?.let { item ->
                     key(item.id) { LifeTheme {
                         PlanItemDialog(
