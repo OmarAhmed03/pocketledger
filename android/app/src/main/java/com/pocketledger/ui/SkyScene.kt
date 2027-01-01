@@ -138,10 +138,17 @@ private object City {
     val stars = List(34) { Triple(rnd(it, 1) * 400, rnd(it, 2) * 200, 0.7f + rnd(it, 3) * 1.2f) }
 }
 
-/** The living picture: sun and prayers on the day's path, over the city. Decoration only; the words sit on top. */
+/** Laid over the picture in the dark theme, so it does not glare. */
 @Composable
-internal fun SkyScene(sky: Sky, prayers: List<Int>, minute: State<Float>, modifier: Modifier = Modifier) {
-    val dim = if (isDarkTheme()) Color(0x52040A0C) else Color.Transparent
+internal fun skyDim(): Color = if (isDarkTheme()) Color(0x52040A0C) else Color.Transparent
+
+/**
+ * The living picture: sun and prayers on the day's path, over the city. Decoration only; the words sit on top.
+ * In a [tile] the words are as low as the clouds, so the cloud on their side is left out.
+ */
+@Composable
+internal fun SkyScene(sky: Sky, prayers: List<Int>, minute: State<Float>, modifier: Modifier = Modifier, tile: Boolean = false) {
+    val dim = skyDim()
     val mirror = LocalLayoutDirection.current == LayoutDirection.Ltr
     val arc = remember(sky) {
         Path().apply {
@@ -197,8 +204,8 @@ internal fun SkyScene(sky: Sky, prayers: List<Int>, minute: State<Float>, modifi
                 drawCircle(Color(0xFFFFF6D8), 15f, sun, alpha = sunAlpha)
             }
             if (night < 1f) {
-                translate(drift * 28f) { drawPath(City.cloudA, Color.White, alpha = 0.55f * (1f - night)) }
-                translate(drift * -20f) { drawPath(City.cloudB, Color.White, alpha = 0.55f * (1f - night)) }
+                if (!tile || !mirror) translate(drift * 28f) { drawPath(City.cloudA, Color.White, alpha = 0.55f * (1f - night)) }
+                if (!tile || mirror) translate(drift * -20f) { drawPath(City.cloudB, Color.White, alpha = 0.55f * (1f - night)) }
             }
             drawPath(City.far, c.far)
             drawPath(City.near, c.near); drawPath(City.towers, c.near); drawPath(City.palm, c.near)

@@ -56,11 +56,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pocketledger.data.Adhkar
 import com.pocketledger.data.AppData
 import com.pocketledger.data.Cities
@@ -234,9 +236,10 @@ internal fun PrayerHero(
     val sky = remember(times, rtl) { Sky(times, rtl) }
     val minute = rememberSkyMinute(sky, now.hour * 60 + now.minute, animate, fromDawn)
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val dim = skyDim()
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         // The wall under the skyline takes the city's colour, so the two read as one building.
-        Column(Modifier.fillMaxWidth().drawBehind { drawRect(sky.colors(minute.value).near) }) {
+        Column(Modifier.fillMaxWidth().drawBehind { drawRect(sky.colors(minute.value).near); drawRect(dim) }) {
             Box(Modifier.fillMaxWidth()
                 .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)) {
                 SkyScene(sky, Prayer.all.map { times.getValue(it) }, minute, Modifier.matchParentSize())
@@ -265,9 +268,11 @@ private fun RailRow(
     time: String = "", timeColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     node: (@Composable () -> Unit)? = null, content: @Composable () -> Unit,
 ) {
+    // Grows with the text size, so a time like 12:48 always fits on its line.
+    val timeWidth = with(LocalDensity.current) { 46.sp.toDp() }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Text(time, style = MaterialTheme.typography.bodySmall, color = timeColor, maxLines = 1,
-            modifier = Modifier.width(44.dp))
+            modifier = Modifier.width(timeWidth))
         Box(Modifier.width(28.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
             node?.invoke()

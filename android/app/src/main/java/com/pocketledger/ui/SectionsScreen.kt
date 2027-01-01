@@ -108,7 +108,7 @@ internal fun SectionsScreen(
             SectionCard(loc(lang, "Worship", "العبادات"),
                 "${Prayer.name(next.prayer, next.date, lang)} ${Digits.time(next.minute, lang)}", sky.colors(now.hour * 60f + now.minute).top,
                 Modifier.fillMaxWidth(), minHeight = 176.dp, onClick = onWorship) {
-                SkyScene(sky, Prayer.all.map { times.getValue(it) }, minute, Modifier.matchParentSize())
+                SkyScene(sky, Prayer.all.map { times.getValue(it) }, minute, Modifier.matchParentSize(), tile = true)
             }
         }
         item {

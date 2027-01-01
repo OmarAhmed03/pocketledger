@@ -245,6 +245,7 @@ class E2eTest {
 
     /** Page through the visible list and collect layout problems on the way. */
     private fun audit(screen: String, into: MutableSet<String>) {
+        android.util.Log.i("E2eTest", "screen: $screen")
         into += LayoutAudit.run(rule, screen)
         repeat(8) {
             val lists = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))

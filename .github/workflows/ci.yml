@@ -132,10 +132,14 @@ jobs:
           profile: pixel_6
           disable-animations: true
           working-directory: android
-          script: bash -c "set -o pipefail; gradle :app:connectedDebugAndroidTest -Pe2e --no-daemon 2>&1 | tee ../build.log"
+          script: bash -c "set -o pipefail; adb logcat -v time '*:W' E2eTest:I TestRunner:I > ../logcat.txt 2>&1 & gradle :app:connectedDebugAndroidTest -Pe2e --no-daemon 2>&1 | tee ../build.log"
       - name: Report failures
         if: failure()
         run: .github/scripts/report-failures.sh build.log android/app/build/outputs/androidTest-results/connected
+      # When the emulator itself dies, its last words say which screen was open.
+      - name: Device log
+        if: failure()
+        run: tail -n 150 logcat.txt | cut -c1-300; sudo dmesg | grep -iE 'emulator|qemu|segfault|oom' | tail -20 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
