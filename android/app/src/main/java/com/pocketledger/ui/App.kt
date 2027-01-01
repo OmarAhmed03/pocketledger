@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,16 +26,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -65,17 +66,27 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.pocketledger.data.Fx
+import com.pocketledger.data.FocusLog
+import com.pocketledger.data.PlanItem
+import com.pocketledger.data.PlanKind
+import com.pocketledger.data.QuickPart
+import com.pocketledger.data.QuickSentence
 import com.pocketledger.data.Repository
 import com.pocketledger.data.Transaction
 import com.pocketledger.data.TxType
 import com.pocketledger.data.Usual
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Bottom bar. */
+private enum class Section { TODAY, MONEY, WORSHIP, SECTIONS }
+
+/** Inside Money: what used to be the whole app. */
 private enum class Tab { HOME, ACTIVITY, REPORTS, MORE }
 
 private sealed interface Overlay {
@@ -92,18 +103,16 @@ private sealed interface Overlay {
     object Sms : Overlay
 }
 
-private data class TabSpec(
-    val tab: Tab,
-    val labelKey: String,
-    val selectedIcon: ImageVector,
-    val icon: ImageVector,
+private data class SectionSpec(
+    val section: Section, val en: String, val ar: String,
+    val selectedIcon: ImageVector, val icon: ImageVector,
 )
 
-private val tabSpecs = listOf(
-    TabSpec(Tab.HOME, "home", Icons.Filled.Home, Icons.Outlined.Home),
-    TabSpec(Tab.ACTIVITY, "transactions", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
-    TabSpec(Tab.REPORTS, "reports", Icons.Filled.Insights, Icons.Outlined.Insights),
-    TabSpec(Tab.MORE, "more", Icons.Filled.MoreHoriz, Icons.Outlined.MoreHoriz),
+private val sectionSpecs = listOf(
+    SectionSpec(Section.TODAY, "Today", "اليوم", Icons.Filled.WbSunny, Icons.Outlined.WbSunny),
+    SectionSpec(Section.MONEY, "Money", "الفلوس", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
+    SectionSpec(Section.WORSHIP, "Worship", "العبادات", Icons.Filled.NightsStay, Icons.Outlined.NightsStay),
+    SectionSpec(Section.SECTIONS, "Sections", "الأقسام", Icons.Filled.GridView, Icons.Outlined.GridView),
 )
 
 @Composable
@@ -112,7 +121,12 @@ fun PocketApp(
     initialAddType: String? = null,
     initialAddNonce: Int = 0,
     // Testability seam for screenshot tests; null keeps normal behaviour.
+    // A money tab name (HOME, ACTIVITY, REPORTS, MORE) or a Section name.
     initialTabName: String? = null,
+    fixedNow: LocalDateTime? = null,
+    // From a notification or widget: a Section name or "ADD".
+    openTarget: String? = null,
+    openNonce: Int = 0,
 ) {
     val data by repo.data.collectAsState()
     val settings = data.settings
@@ -122,8 +136,41 @@ fun PocketApp(
         else -> if (Locale.getDefault().language == "ar") "ar" else "en"
     }
 
-    var tabName by rememberSaveable { mutableStateOf(initialTabName ?: Tab.HOME.name) }
+    val startsInMoney = Tab.entries.any { it.name == initialTabName }
+    var sectionName by rememberSaveable {
+        mutableStateOf(if (startsInMoney) Section.MONEY.name else initialTabName ?: Section.TODAY.name)
+    }
+    val section = runCatching { Section.valueOf(sectionName) }.getOrDefault(Section.TODAY)
+    var tabName by rememberSaveable { mutableStateOf(if (startsInMoney) initialTabName!! else Tab.HOME.name) }
     val tab = runCatching { Tab.valueOf(tabName) }.getOrDefault(Tab.HOME)
+    var worshipDest by rememberSaveable { mutableStateOf(WorshipDest.MAIN) }
+    // Inside Sections: a PlanKind, "gym", "review", "settings", or null for the grid.
+    var sectionsDest by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAddSheet by remember { mutableStateOf(false) }
+    val today = fixedNow?.toLocalDate() ?: LocalDate.now()
+    LaunchedEffect(openNonce) {
+        if (openNonce == 0 || openTarget == null) return@LaunchedEffect
+        if (openTarget == "ADD") showAddSheet = true
+        else if (Section.entries.any { it.name == openTarget }) { sectionName = openTarget; worshipDest = WorshipDest.MAIN }
+    }
+    var editingItem by remember { mutableStateOf<PlanItem?>(null) }
+    var workItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun openMoney(t: Tab) { tabName = t.name; sectionName = Section.MONEY.name }
+    fun openWorship(d: WorshipDest) { worshipDest = d; sectionName = Section.WORSHIP.name }
+    fun openSection(target: Section) {
+        // Tapping the current section again goes back to its first screen.
+        if (target == section && target == Section.MONEY) tabName = Tab.HOME.name
+        if (target == Section.WORSHIP) worshipDest = WorshipDest.MAIN
+        if (target == Section.SECTIONS) { sectionsDest = null; workItemId = null }
+        sectionName = target.name
+    }
+    fun openItem(item: PlanItem) {
+        if (item.kind != PlanKind.WORK) { editingItem = item; return }
+        workItemId = item.id; sectionsDest = PlanKind.WORK; sectionName = Section.SECTIONS.name
+    }
+    fun newItem(kind: String, courseId: String? = null) {
+        editingItem = PlanItem(title = "", kind = kind, courseId = courseId, epochDay = (fixedNow?.toLocalDate() ?: LocalDate.now()).toEpochDay())
+    }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
     var lastOverlay by remember { mutableStateOf<Overlay?>(null) }
     if (overlay != null) lastOverlay = overlay
@@ -142,6 +189,14 @@ fun PocketApp(
                 mode = if (initialAddType == TxType.EXPENSE) null else "manual",
             )
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (repo.restoredFromBackup) snackbarHostState.showSnackbar(
+            loc(lang, "The data file was damaged, so the last good copy was restored.",
+                "ملف البيانات كان فيه مشكلة، فرجّعنا آخر نسخة سليمة."),
+            withDismissAction = true, duration = SnackbarDuration.Indefinite,
+        )
     }
 
     fun showMessage(message: String) {
@@ -224,6 +279,18 @@ fun PocketApp(
         }
     }
 
+    fun deleteItemWithUndo(item: PlanItem) {
+        repo.updateLife { it.withItemDeleted(item.id) }
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = S.t("deleted_tx", lang), actionLabel = S.t("undo", lang),
+                withDismissAction = true, duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) repo.updateLife { it.withItemDeleted(item.id, false) }
+        }
+    }
+
     PocketTheme(themeSetting = settings.theme, language = lang) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -235,26 +302,20 @@ fun PocketApp(
             }
 
             BackHandler(enabled = overlay != null) { overlay = null }
-            BackHandler(enabled = overlay == null && tab != Tab.HOME) { tabName = Tab.HOME.name }
+            BackHandler(enabled = overlay == null && section != Section.TODAY) {
+                when {
+                    section == Section.MONEY && tab != Tab.HOME -> tabName = Tab.HOME.name
+                    section == Section.SECTIONS && sectionsDest != null -> sectionsDest = null
+                    else -> sectionName = Section.TODAY.name
+                }
+            }
 
             Box(Modifier.fillMaxSize()) {
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            tabSpecs.take(2).forEach { spec ->
-                                NavigationBarItem(
-                                    selected = tab == spec.tab,
-                                    onClick = { tabName = spec.tab.name },
-                                    icon = {
-                                        Icon(
-                                            if (tab == spec.tab) spec.selectedIcon else spec.icon,
-                                            contentDescription = S.t(spec.labelKey, lang),
-                                        )
-                                    },
-                                    label = { Text(S.t(spec.labelKey, lang)) },
-                                )
-                            }
+                            sectionSpecs.take(2).forEach { spec -> SectionNavItem(spec, section, lang, ::openSection) }
                             // Prominent centre Add action.
                             Box(
                                 modifier = Modifier.weight(1f),
@@ -266,7 +327,11 @@ fun PocketApp(
                                         .size(56.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary)
-                                        .clickable { overlay = Overlay.Add(TxType.EXPENSE) }
+                                        .clickable {
+                                            // In Money, + stays the one-tap expense it always was.
+                                            if (section == Section.MONEY) overlay = Overlay.Add(TxType.EXPENSE)
+                                            else showAddSheet = true
+                                        }
                                         .semantics { contentDescription = S.t("add", lang) },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -278,19 +343,7 @@ fun PocketApp(
                                     )
                                 }
                             }
-                            tabSpecs.drop(2).forEach { spec ->
-                                NavigationBarItem(
-                                    selected = tab == spec.tab,
-                                    onClick = { tabName = spec.tab.name },
-                                    icon = {
-                                        Icon(
-                                            if (tab == spec.tab) spec.selectedIcon else spec.icon,
-                                            contentDescription = S.t(spec.labelKey, lang),
-                                        )
-                                    },
-                                    label = { Text(S.t(spec.labelKey, lang)) },
-                                )
-                            }
+                            sectionSpecs.drop(2).forEach { spec -> SectionNavItem(spec, section, lang, ::openSection) }
                         }
                     },
                 ) { padding ->
@@ -299,14 +352,22 @@ fun PocketApp(
                             .fillMaxSize()
                             .padding(padding),
                     ) {
-                        if (settings.sampleData) {
+                        if (section == Section.MONEY && settings.sampleData) {
                             SampleDataBanner(
                                 lang = lang,
                                 onRemove = { repo.clearSampleData() },
                             )
                         }
+                        if (section == Section.MONEY) SegmentedChoice(
+                            listOf(
+                                Tab.HOME.name to S.t("home", lang), Tab.ACTIVITY.name to S.t("transactions", lang),
+                                Tab.REPORTS.name to S.t("reports", lang), Tab.MORE.name to S.t("more", lang),
+                            ),
+                            tab.name, { tabName = it },
+                            Modifier.fillMaxWidth().padding(horizontal = Tokens.spaceL).padding(top = Tokens.spaceM),
+                        )
                         AnimatedContent(
-                            targetState = tab,
+                            targetState = section to tab,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -314,38 +375,110 @@ fun PocketApp(
                                 (fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 32 })
                                     .togetherWith(fadeOut(tween(120)))
                             },
-                            label = "tab",
-                        ) { current ->
-                            when (current) {
-                                Tab.HOME -> HomeScreen(
-                                    repo = repo,
-                                    lang = lang,
-                                    onAdd = { overlay = Overlay.Add(TxType.EXPENSE) },
-                                    onEditTx = { overlay = Overlay.Edit(it) },
-                                    onSeeAll = { tabName = Tab.ACTIVITY.name },
-                                    onOpenReports = { tabName = Tab.REPORTS.name },
-                                    // Income/transfer buttons mean "the form", not a sentence.
-                                    onAddType = { overlay = Overlay.Add(it, mode = "manual") },
-                                    onSentence = { text, source ->
-                                        overlay = Overlay.Add(
-                                            TxType.EXPENSE, sentence = text, sentenceSource = source,
-                                        )
-                                    },
-                                    onUsual = { addUsual(it) },
-                                    onUsualEdit = { overlay = Overlay.Add(it.type, prefill = it) },
+                            label = "section",
+                        ) { (shown, current) ->
+                            when (shown) {
+                                Section.TODAY -> TodayScreen(
+                                    repo = repo, lang = lang,
+                                    onOpenWorship = { openWorship(WorshipDest.MAIN) },
+                                    onOpenQuran = { openWorship(WorshipDest.QURAN) },
+                                    onOpenMoney = { openMoney(Tab.HOME) },
+                                    onAddItem = { newItem(PlanKind.WORK) },
+                                    onEditItem = { openItem(it) },
+                                    fixedNow = fixedNow,
                                 )
-                                Tab.ACTIVITY -> TransactionsScreen(
-                                    repo = repo,
-                                    lang = lang,
-                                    onEditTx = { overlay = Overlay.Edit(it) },
-                                    onAdd = { overlay = Overlay.Add(TxType.EXPENSE) },
-                                    onImportSms = { overlay = Overlay.Sms },
-                                    onDeleted = { deleteWithUndo(it) },
-                                )
-                                Tab.REPORTS -> ReportsScreen(repo, lang)
-                                Tab.MORE -> MoreScreen(repo, lang)
+                                Section.WORSHIP -> WorshipSection(repo, lang, worshipDest, { worshipDest = it }, fixedNow)
+                                Section.SECTIONS -> when (val dest = sectionsDest) {
+                                    null -> SectionsScreen(
+                                        repo = repo, lang = lang,
+                                        onMoney = { openMoney(Tab.HOME) },
+                                        onWorship = { openWorship(WorshipDest.MAIN) },
+                                        onPlan = { sectionsDest = it },
+                                        onReview = { sectionsDest = "review" },
+                                        onReports = { openMoney(Tab.REPORTS) },
+                                        onSettings = { sectionsDest = "settings" },
+                                        fixedNow = fixedNow,
+                                    )
+                                    "settings" -> SettingsScreen(repo, lang) { sectionsDest = null }
+                                    "review" -> ReviewScreen(repo, lang, today) { sectionsDest = null }
+                                    "gym" -> GymSection(repo, lang, today) { sectionsDest = null }
+                                    PlanKind.WORK -> WorkSection(repo, lang, today, workItemId, { workItemId = it },
+                                        onBack = { sectionsDest = null }, onAdd = { newItem(PlanKind.WORK) }, onEditItem = { editingItem = it })
+                                    PlanKind.STUDY -> StudySection(repo, lang, today, onBack = { sectionsDest = null },
+                                        onAddSession = { newItem(PlanKind.STUDY, it) }, onEditItem = { editingItem = it })
+                                    else -> PlanListScreen(
+                                        repo, lang, dest, today,
+                                        onBack = { sectionsDest = null }, onAdd = { newItem(dest) },
+                                        onEdit = { editingItem = it },
+                                    )
+                                }
+                                Section.MONEY ->
+                                when (current) {
+                                    Tab.HOME -> HomeScreen(
+                                        repo = repo,
+                                        lang = lang,
+                                        onAdd = { overlay = Overlay.Add(TxType.EXPENSE) },
+                                        onEditTx = { overlay = Overlay.Edit(it) },
+                                        onSeeAll = { tabName = Tab.ACTIVITY.name },
+                                        onOpenReports = { tabName = Tab.REPORTS.name },
+                                        // Income/transfer buttons mean "the form", not a sentence.
+                                        onAddType = { overlay = Overlay.Add(it, mode = "manual") },
+                                        onSentence = { text, source ->
+                                            overlay = Overlay.Add(
+                                                TxType.EXPENSE, sentence = text, sentenceSource = source,
+                                            )
+                                        },
+                                        onUsual = { addUsual(it) },
+                                        onUsualEdit = { overlay = Overlay.Add(it.type, prefill = it) },
+                                    )
+                                    Tab.ACTIVITY -> TransactionsScreen(
+                                        repo = repo,
+                                        lang = lang,
+                                        onEditTx = { overlay = Overlay.Edit(it) },
+                                        onAdd = { overlay = Overlay.Add(TxType.EXPENSE) },
+                                        onImportSms = { overlay = Overlay.Sms },
+                                        onDeleted = { deleteWithUndo(it) },
+                                    )
+                                    Tab.REPORTS -> ReportsScreen(repo, lang)
+                                    Tab.MORE -> MoreScreen(repo, lang)
+                                }
                             }
                         }
+                    }
+                }
+
+                if (showAddSheet) AddSheet(
+                    lang = lang, onDismiss = { showAddSheet = false },
+                    onMoney = { type ->
+                        showAddSheet = false
+                        // Expense opens the input mode the user prefers; the others open the form.
+                        overlay = Overlay.Add(type, mode = if (type == TxType.EXPENSE) null else "manual")
+                    },
+                    onPlan = { kind -> showAddSheet = false; newItem(kind) },
+                    onWird = { showAddSheet = false; openWorship(WorshipDest.QURAN) },
+                    parse = { QuickSentence.parse(it, LocalDateTime.now(), repo.data.value.life) },
+                    onSentence = { r ->
+                        showAddSheet = false
+                        val day = LocalDate.now().toEpochDay()
+                        repo.updateLife { start -> r.parts.fold(start) { l, p -> when (p) {
+                            is QuickPart.Task -> l.withItem(p.item)
+                            is QuickPart.Studied -> l.copy(focus = l.focus + FocusLog(epochDay = p.epochDay, minutes = p.minutes, kind = PlanKind.STUDY))
+                            is QuickPart.Wird -> l.withWird(day, p.pages)
+                            is QuickPart.Prayed -> l.withPrayer(day, p.prayer, p.status)
+                        } } }
+                        if (r.moneyText.isNotBlank()) overlay = Overlay.Add(TxType.EXPENSE, sentence = r.moneyText, sentenceSource = "nl")
+                        else showMessage(S.t("saved_tx", lang))
+                    },
+                )
+                editingItem?.let { item ->
+                    key(item.id) {
+                        PlanItemDialog(
+                            initial = item, isNew = item.title.isEmpty(), lang = lang,
+                            today = fixedNow?.toLocalDate() ?: LocalDate.now(),
+                            onDismiss = { editingItem = null },
+                            onSave = { saved -> repo.updateLife { it.withItem(saved) }; editingItem = null },
+                            onDelete = { editingItem = null; deleteItemWithUndo(item) },
+                        )
                     }
                 }
 
@@ -404,6 +537,17 @@ fun PocketApp(
             }
         }
     }
+}
+
+@Composable
+private fun RowScope.SectionNavItem(spec: SectionSpec, current: Section, lang: String, onOpen: (Section) -> Unit) {
+    val label = loc(lang, spec.en, spec.ar)
+    NavigationBarItem(
+        selected = current == spec.section,
+        onClick = { onOpen(spec.section) },
+        icon = { Icon(if (current == spec.section) spec.selectedIcon else spec.icon, contentDescription = null) },
+        label = { Text(label, maxLines = 1) },
+    )
 }
 
 @Composable

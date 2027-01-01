@@ -145,6 +145,7 @@ data class AppData(
     val installmentPlans: List<InstallmentPlan> = emptyList(),
     val learned: List<LearnedRule> = emptyList(),
     val settings: Settings = Settings(),
+    val life: LifeData = LifeData(), // worship and the day plan (Life.kt)
 ) {
     fun account(id: String?) = accounts.firstOrNull { it.id == id }
     fun category(id: String?) = categories.firstOrNull { it.id == id }

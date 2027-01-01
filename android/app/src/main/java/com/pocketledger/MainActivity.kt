@@ -11,9 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.pocketledger.data.Reminders
 import com.pocketledger.data.Repository
-import com.pocketledger.data.WidgetBridge
+import com.pocketledger.notify.AlarmCenter
 import com.pocketledger.ui.PocketApp
-import com.pocketledger.widget.updateAllWidgets
 
 class MainActivity : ComponentActivity() {
 
@@ -21,10 +20,14 @@ class MainActivity : ComponentActivity() {
     private var quickAddType by mutableStateOf<String?>(null)
     private var quickAddNonce by mutableIntStateOf(0)
 
+    // From a notification or the Today widget: a section name, or "ADD" for the add sheet.
+    private var openTarget by mutableStateOf<String?>(null)
+    private var openNonce by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        WidgetBridge.refresher = { ctx -> updateAllWidgets(ctx) }
+        if (savedInstanceState == null) Thread { runCatching { AlarmCenter.sync(applicationContext) } }.start()
         runCatching {
             val repo = Repository.get(this)
             val lang = when (repo.data.value.settings.language) {
@@ -33,14 +36,22 @@ class MainActivity : ComponentActivity() {
             }
             Reminders.maybeNotify(this, repo.data.value, lang)
         }
-        readQuickAdd(intent)
+        // A recreated activity still carries the old intent; do not act on it twice.
+        if (savedInstanceState == null) readQuickAdd(intent)
         setContent {
             PocketApp(
                 repo = Repository.get(this),
                 initialAddType = quickAddType,
                 initialAddNonce = quickAddNonce,
+                openTarget = openTarget,
+                openNonce = openNonce,
             )
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        runCatching { Repository.get(this).flush() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -50,6 +61,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readQuickAdd(intent: Intent?) {
+        intent?.getStringExtra("open")?.let { openTarget = it; openNonce++ }
         val quick = intent?.getStringExtra("quick") ?: return
         if (quick == "expense" || quick == "income" || quick == "transfer") {
             quickAddType = quick

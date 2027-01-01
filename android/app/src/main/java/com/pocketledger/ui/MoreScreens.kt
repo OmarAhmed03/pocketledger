@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -433,8 +434,9 @@ private fun SwitchRow(
     title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onChange(!checked) }
-            .semantics { contentDescription = title },
+        // One control for the whole row, so screen readers say its name and state.
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -444,7 +446,7 @@ private fun SwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1685,7 +1687,7 @@ private fun AddMoneyDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
+internal fun SettingsScreen(repo: Repository, lang: String, onBack: () -> Unit) {
     val data by repo.data.collectAsState()
     val settings = data.settings
     val context = LocalContext.current
@@ -2187,6 +2189,7 @@ fun SmsImportScreen(repo: Repository, lang: String, onBack: () -> Unit) {
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    val smsIncluded = remember { declaresSmsPermission(context) }
     var permissionDenied by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
@@ -2283,6 +2286,11 @@ fun SmsImportScreen(repo: Repository, lang: String, onBack: () -> Unit) {
             }
 
             when {
+                !smsIncluded -> item {
+                    AppCard(Modifier.fillMaxWidth()) {
+                        Text(S.t("sms_not_included", lang), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
                 scanning -> item {
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = Tokens.spaceXxl),
@@ -2559,6 +2567,12 @@ private fun SmsCandidateRow(
         }
     }
 }
+
+/** False in test builds, whose manifest leaves READ_SMS out (see src/debug). */
+private fun declaresSmsPermission(context: Context): Boolean = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        .requestedPermissions.orEmpty().contains(Manifest.permission.READ_SMS)
+}.getOrDefault(true)
 
 /** Reads up to 500 inbox messages, parses bank ones, dedupes vs existing txs. IO thread. */
 private fun scanSmsInbox(context: Context, data: AppData): List<SmsCandidate> {

@@ -25,11 +25,9 @@ import kotlin.math.roundToLong
 
 /**
  * Export + share. Files are written to cacheDir/exports and shared through
- * FileProvider ("com.pocketledger.fileprovider"). Nothing leaves the phone
+ * FileProvider ("<package>.fileprovider"). Nothing leaves the phone
  * until the user picks a destination in the system share sheet.
  */
-
-private const val FILE_PROVIDER_AUTHORITY = "com.pocketledger.fileprovider"
 
 private fun exportDir(context: Context): File =
     File(context.cacheDir, "exports").apply { mkdirs() }
@@ -38,7 +36,7 @@ private fun timestamp(): String =
     java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(java.util.Date())
 
 private fun shareFileIntent(context: Context, file: File, mimeType: String, subject: String): Intent {
-    val uri = FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, file)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     return Intent(Intent.ACTION_SEND).apply {
         type = mimeType
         putExtra(Intent.EXTRA_STREAM, uri)
