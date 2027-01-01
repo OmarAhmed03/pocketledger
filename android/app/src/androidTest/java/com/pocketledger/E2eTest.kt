@@ -282,9 +282,12 @@ class E2eTest {
     }
 
     @Test fun sharedSummaryGoesToTheStudyFile() {
+        val activity = rule.activity; val first = activity.intent
         rule.activityRule.scenario.onActivity { it.startActivity(android.content.Intent(android.content.Intent.ACTION_SEND).setClass(it, MainActivity::class.java)
             .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "Confidence intervals\nWhat 95% means")) }
         rule.waitUntil(10_000) { rule.onAllNodes(hasText("In the study file")).fetchSemanticsNodes().isNotEmpty() }
+        // The test rule recognises its activity by this intent when it closes it.
+        ins.runOnMainSync { activity.intent = first }
         tap("Save"); val n = life.liveNotes.single()
         assertEquals(listOf("Confidence intervals", "What 95% means", NoteSource.SHARED), listOf(n.title, n.summary, n.source))
     }
